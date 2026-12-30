@@ -1,0 +1,21 @@
+name: Build and test
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.94.0 --profile minimal
+      - run: scripts/bootstrap.sh
+        env:
+          RUSTUP_TOOLCHAIN: 1.94.0
+      - run: packaging/test.sh
+      - run: packaging/build.sh
+        env:
+          RUSTUP_TOOLCHAIN: 1.94.0

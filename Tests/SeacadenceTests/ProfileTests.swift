@@ -1,0 +1,71 @@
+import Foundation
+import Testing
+@testable import Seacadence
+
+struct ProfileTests {
+    @Test func readsOriginalSettings() throws {
+        let json = #"{"language":"uk","mode":"raw","shortcut":"rightOption","entries":[{"id":"D709C3D0-905B-4EAF-B775-69AF7030576E","spoken":"сирум","written":"Searoom"}]}"#
+        let settings = try JSONDecoder().decode(Preferences.self, from: Data(json.utf8))
+        #expect(settings.preferredLanguage == .uk)
+        #expect(settings.entries.first?.written == "Searoom")
+        #expect(settings.shortcut == .rightOption)
+        #expect(settings.mode == .raw)
+        #expect(settings.insertionMethod == .automatic)
+        #expect(settings.profiles.isEmpty)
+    }
+
+    @Test func olderProfilesInheritTheCurrentInsertionMethod() throws {
+        let json = #"{"profiles":[{"id":"test.editor","name":"Editor","entries":[],"snippets":[]}]}"#
+        var settings = try JSONDecoder().decode(Preferences.self, from: Data(json.utf8))
+        #expect(settings.profiles.first?.insertionMethod == nil)
+        settings.insertionMethod = .typing
+        #expect(settings.resolved(for: "test.editor").insertionMethod == .typing)
+    }
+
+    @Test(arguments: InsertionMethod.allCases)
+    func insertionOverrideOnlyAppliesToItsApp(_ method: InsertionMethod) throws {
+        var settings = Preferences()
+        let global: InsertionMethod = method == .paste ? .direct : .paste
+        settings.insertionMethod = global
+        settings.profiles = [.init(id: "test.editor", name: "Editor", insertionMethod: method)]
+        let saved = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(settings))
+        #expect(saved.resolved(for: "test.editor").insertionMethod == method)
+        #expect(saved.resolved(for: "other").insertionMethod == global)
+        #expect(saved.resolved(for: nil).insertionMethod == global)
+    }
+
+    @Test func onlySpecificProfileOverridesGlobalDefaults() throws {
+        var settings = Preferences()
+        settings.entries = [.init(spoken: "тест", written: "A")]
+        settings.profiles = [.init(id: "test.bundle", name: "Test", entries: [.init(spoken: "тест", written: "B")], style: .chat)]
+        let selected = settings.resolved(for: "test.bundle")
+        #expect(selected.formatted("Тест.", language: .ru).text == "B")
+        #expect(settings.resolved(for: "other").formatted("Тест.", language: .ru).text == "A.")
+        #expect(settings.resolved(for: nil).hints == ["A"])
+        #expect(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(settings)) == settings)
+    }
+
+    @Test func shortcutNeedsAnEntirePhraseAndPreservesBody() {
+        var settings = Preferences()
+        settings.snippets = [.init(phrase: "подпись", replacement: "Hello,\n  This is my signature.")]
+        #expect(settings.formatted("Подпись!", language: .ru).text == "Hello,\n  This is my signature.")
+        #expect(!settings.formatted("Моя подпись.", language: .ru).expanded)
+        #expect(settings.hints == ["подпись"])
+        settings.mode = .raw
+        #expect(settings.formatted("Подпись.", language: .ru).text == "Подпись.")
+    }
+
+    @Test func perAppSmartPreferencesRoundTrip() throws {
+        var settings = Preferences()
+        settings.profiles = [.init(id: "example.mail", name: "Mail", mode: .smart, style: .trailingSpace, smartLayout: .email)]
+        settings.voiceEditsEnabled = true
+        let saved = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(settings))
+        #expect(saved == settings)
+        let mail = saved.resolved(for: "example.mail")
+        #expect(mail.mode == .smart)
+        #expect(mail.smartLayout == .email)
+        #expect(mail.formatted("Hello.", language: .en).text == "Hello.")
+        #expect(saved.resolved(for: "other").smartLayout == .automatic)
+        #expect(saved.resolved(for: "other").mode == .clean)
+    }
+}
