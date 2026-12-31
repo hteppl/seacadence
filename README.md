@@ -77,10 +77,11 @@ To edit a sentence, download the model in **Settings → Smart** and enable **Vo
 
 Seacadence v0.3.0 targets macOS 13 or later. It has been tested on an Apple M4 running macOS 26.3.1. Intel Macs and macOS 13 still need testing.
 
-1. [Download the source](https://github.com/hteppl/seacadence/archive/refs/heads/main.zip), unzip it and [build the app](#build-from-source).
-2. Drag `dist/Seacadence.app` to Applications and open it.
-3. In **Settings**, allow **Microphone** to capture your voice and **Accessibility** to detect the shortcut and insert text.
-4. Choose a language and microphone. Russian is the default. Turn on **Launch at login** if you want Seacadence to start with your Mac.
+1. Choose the DMG for your Mac in [Releases](https://github.com/hteppl/seacadence/releases) or [build from source](#build-from-source). Use `arm64` for Apple silicon and `x86_64` for Intel.
+2. Open the DMG and drag Seacadence to Applications. If you built it yourself, drag `dist/Seacadence.app` there instead.
+3. Open Seacadence. The release builds use an ad hoc signature and are not notarized by Apple, so macOS may block the first launch.
+4. In **Settings**, allow **Microphone** to capture your voice and **Accessibility** to detect the shortcut and insert text.
+5. Choose a language and microphone. Russian is the default. Turn on **Launch at login** if you want Seacadence to start with your Mac.
 
 After rebuilding with an ad hoc signature, macOS may ask for access again. If Accessibility still shows an older copy, remove it from the list and add the app in Applications.
 
@@ -112,7 +113,17 @@ The first build downloads the pinned engine sources and base models. The build s
 
 Omit `--app-only` to also create a DMG. To sign with a Developer ID, set `SIGN_IDENTITY` before building. The script does not notarize or publish the app.
 
-Use the same name for the Git tag and the GitHub release, such as `v0.3.0`. The app bundle and DMG filename use the numeric version without the `v`.
+## Publish a release
+
+1. Set `version` in [main.swift](Sources/Seacadence/main.swift) to the numeric version and commit the change.
+2. Tag the release commit with the same version prefixed by `v` and push the tag. For example, for version `0.3.0`, run
+
+```bash
+git tag v0.3.0
+git push origin v0.3.0
+```
+
+The [release workflow](.github/workflows/release.yml) checks the tag, runs tests and builds a DMG on each architecture. It publishes both DMGs together under the tag name only after both builds pass. Rerunning the workflow replaces the matching DMGs on an existing release and keeps its notes.
 
 ## Where things live
 
