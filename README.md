@@ -39,6 +39,7 @@ Click where you want to type. Hold **Fn**, wait for the blue wave and speak. Whe
 ## What it does
 
 - Recognizes Russian, English and Ukrainian offline. **Auto** picks one language per dictation. In **Settings → Language → Manage**, choose which languages to listen for and which to use when a short phrase is ambiguous.
+- Shows a blue wave as you speak. In **Settings → Recording overlay**, you can preview the last 3, 5 or 8 words or hide the window.
 - Uses your **Dictionary** to spell names and technical terms. For example, enter “Сирум” as the spoken phrase and “Searoom” as the written term.
 - Expands a **Voice shortcut** when you say it on its own in Clean or Smart. You can say “my signature” to insert your full sign-off.
 - Lets you choose how much to change after transcription.

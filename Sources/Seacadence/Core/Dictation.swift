@@ -10,8 +10,13 @@ protocol Recording: AnyObject {
 
 extension Microphone: Recording {}
 
+enum RecognitionUpdate: Sendable {
+    case level(Double)
+    case recentWords(String)
+}
+
 protocol Recognizing: Sendable {
-    func begin(_ id: UUID, preferences: Preferences, level: @escaping @MainActor @Sendable (Double) -> Void,
+    func begin(_ id: UUID, preferences: Preferences, update: @escaping @MainActor @Sendable (RecognitionUpdate) -> Void,
                completion: @escaping @MainActor @Sendable (RecognitionResult?) -> Void)
     func push(_ audio: [Float], id: UUID)
     func finish(_ id: UUID)
@@ -26,7 +31,7 @@ final class SpeechWorker: Recognizing, @unchecked Sendable {
     private var current: UUID?
     private var session: SpeechSession?
     private var preferences = Preferences()
-    private var reportLevel: (@MainActor @Sendable (Double) -> Void)?
+    private var report: (@MainActor @Sendable (RecognitionUpdate) -> Void)?
     private var completion: (@MainActor @Sendable (RecognitionResult?) -> Void)?
     private var frames = 0
 
@@ -38,19 +43,20 @@ final class SpeechWorker: Recognizing, @unchecked Sendable {
         }
     }
 
-    func begin(_ id: UUID, preferences: Preferences, level: @escaping @MainActor @Sendable (Double) -> Void,
+    func begin(_ id: UUID, preferences: Preferences, update: @escaping @MainActor @Sendable (RecognitionUpdate) -> Void,
                completion: @escaping @MainActor @Sendable (RecognitionResult?) -> Void) {
         queue.async { [self] in
             current = id
             self.preferences = preferences
-            reportLevel = level
+            report = preferences.recordingOverlay == .hidden ? nil : update
             self.completion = completion
             frames = 0
             guard let models else { return complete(nil) }
             do {
                 session = try SpeechSession(models: models, language: preferences.language,
                                             hints: preferences.hints, preferredLanguage: preferences.preferredLanguage,
-                                            autoLanguages: preferences.autoLanguages)
+                                            autoLanguages: preferences.autoLanguages,
+                                            previewWordLimit: preferences.recordingOverlay.wordLimit)
             } catch { complete(nil) }
         }
     }
@@ -58,14 +64,21 @@ final class SpeechWorker: Recognizing, @unchecked Sendable {
     func push(_ audio: [Float], id: UUID) {
         queue.async { [self] in
             guard current == id, let session, !audio.isEmpty else { return }
-            frames += audio.count
-            if frames >= 640, let reportLevel {
-                frames = 0
-                let power = audio.reduce(0.0) { $0 + Double($1 * $1) } / Double(audio.count)
-                let level = min(1, sqrt(power) * 9)
-                DispatchQueue.main.async { reportLevel(level) }
+            if let report {
+                frames += audio.count
+                if frames >= 640 {
+                    frames = 0
+                    let power = audio.reduce(0.0) { $0 + Double($1 * $1) } / Double(audio.count)
+                    let level = min(1, sqrt(power) * 9)
+                    DispatchQueue.main.async { report(.level(level)) }
+                }
             }
-            do { try session.push(audio) } catch { complete(nil) }
+            let previous = session.transcript.recentWords
+            do { try session.push(audio) } catch { return complete(nil) }
+            let words = session.transcript.recentWords
+            if let report, words != previous {
+                DispatchQueue.main.async { report(.recentWords(words)) }
+            }
         }
     }
 
@@ -95,7 +108,7 @@ final class SpeechWorker: Recognizing, @unchecked Sendable {
         current = nil
         session = nil
         completion = nil
-        reportLevel = nil
+        report = nil
         preferences = Preferences()
     }
 }
@@ -110,6 +123,8 @@ final class Dictation: ObservableObject {
         didSet { phaseChanged(phase) }
     }
     @Published private(set) var level = 0.0
+    @Published private(set) var recentWords = ""
+    var recordingOverlay: RecordingOverlay { preferences.recordingOverlay }
     @Published private(set) var lastText: String?
     @Published private(set) var handsFree = false
     @Published private(set) var lastOriginal: String?
@@ -166,9 +181,13 @@ final class Dictation: ObservableObject {
             self.target = nil
         }
         level = 0
-        worker.begin(id, preferences: preferences) { [weak self] value in
+        worker.begin(id, preferences: preferences) { [weak self] update in
             guard let self, self.current == id, self.phase == .listening else { return }
-            self.level = value
+            switch update {
+            case .level(let value): self.level = value
+            case .recentWords(let words):
+                if self.recordingOverlay.wordLimit > 0 { self.recentWords = words }
+            }
         } completion: { [weak self] text in
             self?.complete(id, text: text)
         }
@@ -207,6 +226,7 @@ final class Dictation: ObservableObject {
         guard phase == .listening, let id = current else { return }
         spokenDuration = ProcessInfo.processInfo.systemUptime - started
         handsFree = false
+        recentWords = ""
         phase = .processing
         microphone.stop()
         worker.finish(id)
@@ -235,6 +255,7 @@ final class Dictation: ObservableObject {
         editingTask = nil
         target = nil
         preview = nil
+        recentWords = ""
         selection = nil
         preferences = Preferences()
         handsFree = false

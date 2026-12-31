@@ -99,17 +99,58 @@ struct Transcript {
         let tail: [Word]?
     }
 
+    // Keep only the committed suffix. A new partial can shrink or vanish, in
+    // which case earlier committed words should come back into view.
+    private struct Preview {
+        let limit: Int
+        var words: [String] = []
+        var canJoin = false
+
+        mutating func append(_ input: [Word]) {
+            for word in input where !word.text.isEmpty {
+                var join = canJoin && word.join == true && word.text.first?.isWhitespace == false
+                for part in word.text.split(whereSeparator: \.isWhitespace) {
+                    if join {
+                        words[words.count - 1].append(contentsOf: part)
+                        join = false
+                    } else {
+                        if words.count == limit { words.removeFirst() }
+                        words.append(String(part))
+                    }
+                }
+                // TinyPar inserts a newline and marks the following word as joined.
+                canJoin = word.text.last?.isWhitespace == false
+            }
+        }
+    }
+
+    private var committed: Preview
+    private(set) var recentWords = ""
     private(set) var final = ""
     private(set) var hasSpeech = false
     private(set) var hasSpeechBoundary = false
+
+    init(previewWordLimit: Int = 0) {
+        committed = Preview(limit: max(0, previewWordLimit))
+    }
+
+    mutating func reset() {
+        self = Transcript(previewWordLimit: committed.limit)
+    }
 
     mutating func consume(_ json: Data) throws {
         let events = try JSONDecoder().decode([Event].self, from: json)
         for event in events {
             switch event.type {
             case .partial:
-                // A draft is only a timing signal. It must never enter the editor.
                 if event.open?.isEmpty == false || event.tail?.isEmpty == false { hasSpeech = true }
+                // TinyASR replaces the whole draft: full-context words, then the live tail.
+                if committed.limit > 0 {
+                    var draft = committed
+                    draft.append(event.open ?? [])
+                    draft.append(event.tail ?? [])
+                    recentWords = draft.words.joined(separator: " ")
+                }
             case .commit, .replace:
                 guard let words = event.words else { throw RecognitionError.invalidEvents }
                 if event.type == .replace { final = "" }
@@ -117,6 +158,11 @@ struct Transcript {
                     if word.join != true, let previous = final.last, !previous.isWhitespace { final += " " }
                     final += word.text
                     hasSpeech = true
+                }
+                if committed.limit > 0 {
+                    if event.type == .replace { committed = Preview(limit: committed.limit) }
+                    committed.append(words)
+                    recentWords = committed.words.joined(separator: " ")
                 }
             case .eou:
                 hasSpeechBoundary = true // A pause does not finish a push-to-talk session.
@@ -136,13 +182,15 @@ final class SpeechSession {
     private var prefix = [Float]()
     private var nextProbe = 24_000 // 1.5 s of mono 16 kHz PCM.
     private(set) var selectedLanguage: Language?
-    private(set) var transcript = Transcript()
+    private(set) var transcript: Transcript
 
     init(models: SpeechModels, language: Language, hints: [String], weight: Float = 1.5,
-         preferredLanguage: Language = .ru, autoLanguages: [Language] = Language.builtIn) throws {
+         preferredLanguage: Language = .ru, autoLanguages: [Language] = Language.builtIn,
+         previewWordLimit: Int = 0) throws {
         self.models = models
         self.hints = hints
         self.weight = weight
+        transcript = Transcript(previewWordLimit: previewWordLimit)
         let choices = language == .auto ? Language.allCases.filter {
             autoLanguages.contains($0) && models.isAvailable($0)
         } : [language]
@@ -255,7 +303,7 @@ final class SpeechSession {
         pointer = nil
         recognizer = nil
         selectedLanguage = nil
-        transcript = Transcript()
+        transcript.reset()
         return false
     }
 

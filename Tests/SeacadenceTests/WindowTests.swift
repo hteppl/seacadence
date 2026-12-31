@@ -5,6 +5,20 @@ import Testing
 
 @MainActor
 struct WindowTests {
+    @Test(arguments: RecordingOverlay.allCases)
+    func overlayHidesOnlyPassivePhases(_ mode: RecordingOverlay) {
+        #expect(Overlay.size(for: .idle, mode: mode) == nil)
+        for phase in [Dictation.Phase.listening, .processing, .editing] {
+            for expanded in [false, true] {
+                let size = Overlay.size(for: phase, mode: mode, expanded: expanded)
+                #expect((size == nil) == (mode == .hidden))
+            }
+        }
+        for phase in [Dictation.Phase.error("Try again"), .needsCopy, .review] {
+            #expect(Overlay.size(for: phase, mode: mode) != nil)
+        }
+    }
+
     @Test func recordingPanelCannotTakeFocus() {
         _ = NSApplication.shared
         let panel = Overlay().makePanel(Dictation(worker: SpeechWorker()))
@@ -33,7 +47,7 @@ struct WindowTests {
         ]), activity: activity)
         let root = WindowView(model: model)
         let size = CGSize(width: 660, height: 640)
-        try draw(root, size: CGSize(width: 660, height: 866), path: output + "/settings.png")
+        try draw(root, size: CGSize(width: 660, height: 922), path: output + "/settings.png")
         let control = try #require(Shortcut(key: Int64(kVK_RightControl)))
         let other = AppModel(preferences: Preferences(shortcut: control), activity: activity)
         let key = DictationKey(model: other)
@@ -67,10 +81,15 @@ struct WindowTests {
         let host = NSHostingView(rootView: view)
         window.contentView = host
         host.frame = frame
-        host.layoutSubtreeIfNeeded()
-        let image = try #require(host.bitmapImageRepForCachingDisplay(in: frame))
-        host.cacheDisplay(in: frame, to: image)
-        let png = try #require(image.representation(using: .png, properties: [:]))
-        try png.write(to: URL(fileURLWithPath: path))
+        try savePreview(host, path: path)
     }
+}
+
+@MainActor
+func savePreview(_ view: NSView, path: String) throws {
+    view.layoutSubtreeIfNeeded()
+    let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: image)
+    let png = try #require(image.representation(using: .png, properties: [:]))
+    try png.write(to: URL(fileURLWithPath: path))
 }

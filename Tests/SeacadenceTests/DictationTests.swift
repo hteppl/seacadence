@@ -34,7 +34,7 @@ private final class FakeRecognizer: Recognizing {
     struct Session: Sendable {
         let id: UUID
         let preferences: Preferences
-        let level: @MainActor @Sendable (Double) -> Void
+        let update: @MainActor @Sendable (RecognitionUpdate) -> Void
         let complete: @MainActor @Sendable (String?) -> Void
     }
 
@@ -46,10 +46,10 @@ private final class FakeRecognizer: Recognizing {
     var session: Session? { state.withLock { $0.session } }
     var events: [Event] { state.withLock { $0.events } }
 
-    func begin(_ id: UUID, preferences: Preferences, level: @escaping @MainActor @Sendable (Double) -> Void,
+    func begin(_ id: UUID, preferences: Preferences, update: @escaping @MainActor @Sendable (RecognitionUpdate) -> Void,
                completion: @escaping @MainActor @Sendable (RecognitionResult?) -> Void) {
         state.withLock {
-            $0.session = Session(id: id, preferences: preferences, level: level, complete: { text in
+            $0.session = Session(id: id, preferences: preferences, update: update, complete: { text in
                 completion(text.map { preferences.formatted($0, language: preferences.language) })
             })
             $0.events.append(.begin(id))
@@ -118,13 +118,13 @@ struct DictationTests {
         #expect(session.preferences == preferences)
         #expect(microphone.starts == 1)
         #expect(dictation.busy)
-        session.level(0.7)
+        session.update(.level(0.7))
         microphone.samples?([0.3])
         microphone.tail = [0.2]
         dictation.release()
         dictation.release()
         dictation.start(Preferences())
-        session.level(0.1)
+        session.update(.level(0.1))
         #expect(dictation.level == 0.7)
         #expect(microphone.stops == 1)
         #expect(worker.events == [
@@ -137,6 +137,67 @@ struct DictationTests {
         #expect(!dictation.busy)
         #expect(editor.writes == ["Привіт!"])
         #expect(dictation.lastText == "Привіт!")
+    }
+
+    @Test(arguments: RecordingOverlay.allCases)
+    func onlyLiveWordOverlaysReceiveDrafts(_ mode: RecordingOverlay) throws {
+        defer { board.releaseGlobally() }
+        let before = board.changeCount
+        let session = try start(Preferences(recordingOverlay: mode))
+        #expect(dictation.recordingOverlay == mode)
+        dictation.enableHandsFree()
+        session.update(.recentWords("Проверь код"))
+        #expect(dictation.recentWords == (mode.wordLimit > 0 ? "Проверь код" : ""))
+        #expect(dictation.preview == nil)
+        #expect(dictation.lastText == nil)
+        #expect(editor.writes.isEmpty)
+        #expect(board.changeCount == before)
+        dictation.release()
+        #expect(dictation.recentWords.isEmpty)
+        #expect(dictation.recordingOverlay == mode)
+        session.update(.recentWords("Опоздало"))
+        #expect(dictation.recentWords.isEmpty)
+        session.complete("Проверь код перед отправкой.")
+        #expect(editor.writes == ["Проверь код перед отправкой."])
+        #expect(dictation.recentWords.isEmpty)
+    }
+
+    @Test func cancellingClearsWordsAndRejectsLateDrafts() throws {
+        defer { board.releaseGlobally() }
+        let settings = Preferences(recordingOverlay: .lastFiveWords)
+        let first = try start(settings)
+        first.update(.recentWords("First draft"))
+        dictation.cancel()
+        #expect(dictation.recentWords.isEmpty)
+        let second = try start(settings)
+        second.update(.recentWords("New draft"))
+        first.update(.recentWords("Late draft"))
+        #expect(dictation.recentWords == "New draft")
+        second.complete(nil)
+        #expect(dictation.recentWords.isEmpty)
+        #expect(editor.writes.isEmpty)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SEACADENCE_PREVIEWS"] != nil))
+    func renderRecordingOverlays() throws {
+        defer { board.releaseGlobally() }
+        _ = NSApplication.shared
+        let output = try #require(ProcessInfo.processInfo.environment["SEACADENCE_PREVIEWS"])
+        let panel = Overlay().makePanel(dictation)
+        let content = try #require(panel.contentView)
+        for mode in [RecordingOverlay.lastThreeWords, .lastFiveWords, .lastEightWords] {
+            let session = try start(Preferences(recordingOverlay: mode))
+            let size = try #require(Overlay.size(for: dictation.phase, mode: mode))
+            panel.setContentSize(size)
+            panel.appearance = NSAppearance(named: mode == .lastFiveWords ? .darkAqua : .aqua)
+            if mode == .lastEightWords { dictation.enableHandsFree() }
+            content.layoutSubtreeIfNeeded()
+            for value in [0.05, 0.35, 1, 0.22, 0.1] { session.update(.level(value)) }
+            let words = "Давай перенесём встречу на понедельник в три часа".split(separator: " ")
+            session.update(.recentWords(words.suffix(mode.wordLimit).joined(separator: " ")))
+            try savePreview(content, path: output + "/overlay-\(mode.wordLimit).png")
+            dictation.cancel()
+        }
     }
 
     @Test func silencePreservesLastResult() throws {
@@ -171,7 +232,7 @@ struct DictationTests {
         #expect(current.id != old.id)
         oldError()
         await drainMainQueue()
-        old.level(1)
+        old.update(.level(1))
         old.complete(nil)
         #expect(dictation.phase == .listening)
         #expect(dictation.level == 0)

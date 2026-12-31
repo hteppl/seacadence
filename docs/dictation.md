@@ -14,6 +14,14 @@ Click the key at the top of [Settings](../.github/assets/settings.webp). Press a
 
 If Globe switches keyboards, check the Globe key action in macOS Keyboard settings. macOS may handle some system and media keys before Seacadence receives them.
 
+## Choose what appears while you speak
+
+In **Settings → Dictation → Recording overlay**, choose **Waveform** (the default), **Last 3 words**, **Last 5 words**, **Last 8 words** or **Hidden**. The setting applies to your next recording.
+
+The preview updates as you speak. Words can change as Seacadence hears more of the sentence. With **Auto**, the first words appear once Seacadence selects a language. Only the finished text goes into your editor.
+
+With **Hidden**, the waveform in the menu bar changes to a filled circle while recording. You can still review voice edits, see errors and choose **Copy** if insertion fails.
+
 ## Choose languages
 
 The default language is Russian. English and Ukrainian are also included. Choose **Auto** to detect the language once at the start of each dictation. In **Settings → Language → Manage**, check the languages you use and choose a fallback for short or uncertain phrases.

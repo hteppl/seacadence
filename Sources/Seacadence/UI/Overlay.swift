@@ -14,21 +14,38 @@ private final class OverlayHost: NSHostingView<OverlayView> {
 final class Overlay {
     private var panel: NSPanel?
 
+    static func size(for phase: Dictation.Phase, mode: RecordingOverlay, expanded: Bool = false) -> NSSize? {
+        switch phase {
+        case .idle: return nil
+        // Recovery and review still need the user's attention in Hidden mode.
+        case .review: return NSSize(width: 416, height: 196)
+        case .needsCopy, .error: return NSSize(width: 330, height: 46)
+        case .listening, .processing, .editing:
+            let width: CGFloat
+            switch mode {
+            case .hidden: return nil
+            case .waveform: width = expanded ? 253 : 164
+            case .lastThreeWords: width = 232
+            case .lastFiveWords: width = 292
+            case .lastEightWords: width = 368
+            }
+            return NSSize(width: width, height: 46)
+        }
+    }
+
     func update(_ dictation: Dictation) {
-        guard dictation.phase != .idle else {
+        guard let size = Self.size(for: dictation.phase, mode: dictation.recordingOverlay,
+                                   expanded: dictation.handsFree || dictation.editingSelection) else {
             panel?.orderOut(nil)
             return
         }
         let window = panel ?? makePanel(dictation)
         panel = window
-        let reviewing = dictation.phase == .review
-        let passive = dictation.busy && !reviewing
-        window.ignoresMouseEvents = passive
-        let width: CGFloat = reviewing ? 416 : passive ? (dictation.handsFree || dictation.editingSelection ? 253 : 164) : 330
+        window.ignoresMouseEvents = dictation.busy && dictation.phase != .review
         guard let screen = window.isVisible ? window.screen ?? NSScreen.main : NSScreen.main else { return }
         let area = screen.visibleFrame
-        window.setFrame(NSRect(x: (area.midX - width / 2).rounded(), y: area.minY + 28,
-                               width: width, height: reviewing ? 196 : 46), display: true)
+        let origin = NSPoint(x: (area.midX - size.width / 2).rounded(), y: area.minY + 28)
+        window.setFrame(NSRect(origin: origin, size: size), display: true)
         window.orderFrontRegardless()
     }
 
@@ -58,11 +75,17 @@ private struct OverlayView: View {
             switch dictation.phase {
             case .idle: EmptyView()
             case .listening:
-                Wave(dictation: dictation)
-                if dictation.editingSelection {
-                    Label("Voice edit", systemImage: "pencil").foregroundColor(Theme.blue)
-                } else if dictation.handsFree {
-                    Label("Hands-free", systemImage: "lock.open").foregroundColor(Theme.blue)
+                let compact = dictation.recordingOverlay.wordLimit > 0
+                Wave(dictation: dictation, compact: compact)
+                if compact {
+                    let words = dictation.recentWords
+                    Text(verbatim: words.isEmpty ? "Listening…" : words)
+                        .foregroundColor(words.isEmpty ? Theme.soft : Theme.ink)
+                        .lineLimit(1).truncationMode(.head)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    recordingMode.labelStyle(.iconOnly).fixedSize()
+                } else {
+                    recordingMode
                 }
             case .processing:
                 ProgressView().controlSize(.small)
@@ -111,6 +134,14 @@ private struct OverlayView: View {
         .overlay(shape.strokeBorder(Theme.line, lineWidth: 1))
     }
 
+    @ViewBuilder private var recordingMode: some View {
+        if dictation.editingSelection {
+            Label("Voice edit", systemImage: "pencil").foregroundColor(Theme.blue)
+        } else if dictation.handsFree {
+            Label("Hands-free", systemImage: "lock.open").foregroundColor(Theme.blue)
+        }
+    }
+
     private var dismiss: some View {
         Button { dictation.cancel() } label: { Image(systemName: "xmark") }
             .buttonStyle(.plain).foregroundColor(Theme.soft).accessibilityLabel("Dismiss")
@@ -119,13 +150,14 @@ private struct OverlayView: View {
 
 private struct Wave: View {
     @ObservedObject var dictation: Dictation
+    let compact: Bool
     @State private var history = [Double](repeating: 0, count: 17)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 3) {
-            ForEach(history.indices, id: \.self) { i in
-                Capsule().fill(Theme.blue).frame(width: 3, height: 5 + 23 * history[i])
+        HStack(spacing: compact ? 2 : 3) {
+            ForEach(history.indices.suffix(compact ? 5 : 17), id: \.self) { i in
+                Capsule().fill(Theme.blue).frame(width: 3, height: 5 + (compact ? 17 : 23) * history[i])
             }
         }
         .onReceive(dictation.$level) { level in

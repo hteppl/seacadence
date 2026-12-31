@@ -29,6 +29,23 @@ enum WritingStyle: String, CaseIterable, Codable, Sendable {
     }
 }
 
+enum RecordingOverlay: String, CaseIterable, Codable, Sendable {
+    case waveform = "Waveform"
+    case lastThreeWords = "Last 3 words"
+    case lastFiveWords = "Last 5 words"
+    case lastEightWords = "Last 8 words"
+    case hidden = "Hidden"
+
+    var wordLimit: Int {
+        switch self {
+        case .waveform, .hidden: 0
+        case .lastThreeWords: 3
+        case .lastFiveWords: 5
+        case .lastEightWords: 8
+        }
+    }
+}
+
 struct ApplicationProfile: Codable, Identifiable, Equatable, Sendable {
     let id: String // Bundle identifier.
     let name: String
@@ -57,6 +74,7 @@ struct Preferences: Codable, Equatable, Sendable {
     var insertionMethod: InsertionMethod = .automatic
     var smartLayout: SmartLayout = .automatic
     var voiceEditsEnabled = false
+    var recordingOverlay: RecordingOverlay = .waveform
 
     static func load(from store: UserDefaults = .standard) -> Preferences {
         guard let data = store.data(forKey: "settings"),
@@ -119,6 +137,7 @@ extension Preferences {
         insertionMethod = try box.decodeIfPresent(InsertionMethod.self, forKey: .insertionMethod) ?? .automatic
         smartLayout = try box.decodeIfPresent(SmartLayout.self, forKey: .smartLayout) ?? .automatic
         voiceEditsEnabled = try box.decodeIfPresent(Bool.self, forKey: .voiceEditsEnabled) ?? false
+        recordingOverlay = try box.decodeIfPresent(RecordingOverlay.self, forKey: .recordingOverlay) ?? .waveform
     }
 }
 

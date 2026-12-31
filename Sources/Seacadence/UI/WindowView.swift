@@ -94,6 +94,12 @@ private struct SettingsView: View {
                 }
                 LanguageSettings(preferences: $model.preferences)
                 Separator()
+                row("Recording overlay", overlayDetail) {
+                    Picker("Recording overlay", selection: $model.preferences.recordingOverlay) {
+                        ForEach(RecordingOverlay.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.labelsHidden().frame(width: 168, alignment: .trailing)
+                }
+                Separator()
                 formatting
                 heading("Shortcuts").padding(.top, 14)
                 row("Hands-free", handsFreeDetail) {
@@ -119,6 +125,14 @@ private struct SettingsView: View {
             .frame(maxWidth: 660)
             .padding(.horizontal, 26).padding(.top, 10).padding(.bottom, 16)
             .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var overlayDetail: String {
+        switch model.preferences.recordingOverlay {
+        case .waveform: "Show a blue wave at the bottom of the screen."
+        case .hidden: "Show recording status in the menu bar only."
+        default: "Preview the latest words as you speak. They may change."
         }
     }
 

@@ -10,8 +10,18 @@ struct ProfileTests {
         #expect(settings.entries.first?.written == "Searoom")
         #expect(settings.shortcut == .rightOption)
         #expect(settings.mode == .raw)
+        #expect(settings.recordingOverlay == .waveform)
         #expect(settings.insertionMethod == .automatic)
         #expect(settings.profiles.isEmpty)
+    }
+
+    @Test(arguments: RecordingOverlay.allCases)
+    func recordingOverlayIsSavedForAllApps(_ mode: RecordingOverlay) throws {
+        let profile = ApplicationProfile(id: "test.editor", name: "Editor", mode: .raw)
+        let settings = Preferences(profiles: [profile], recordingOverlay: mode)
+        let restored = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(settings))
+        #expect(restored.recordingOverlay == mode)
+        #expect(restored.resolved(for: profile.id).recordingOverlay == mode)
     }
 
     @Test func olderProfilesInheritTheCurrentInsertionMethod() throws {

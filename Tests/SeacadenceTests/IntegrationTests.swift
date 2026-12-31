@@ -1,5 +1,6 @@
 import AppKit
 import AVFAudio
+import Combine
 import Testing
 @testable import Seacadence
 
@@ -86,21 +87,38 @@ struct IntegrationTests {
         editor.string = "[\(source)]"
         editor.setSelectedRange(NSRange(location: 1, length: source.utf16.count))
         dictation.editor = smart
-        let preferences = smart == nil
+        var preferences = smart == nil
             ? Preferences(entries: [.init(spoken: "кофе", written: "Coffee")])
             : Preferences(language: .auto, mode: .smart)
+        if smart == nil { preferences.recordingOverlay = .lastThreeWords }
+
+        // Partial words can change as the decoder gets more context.
+        var longestPreview = 0
+        let observation = dictation.$recentWords.sink { words in
+            guard !words.isEmpty else { return }
+            #expect(dictation.phase == .listening)
+            #expect(smart == nil)
+            let count = words.split(whereSeparator: \.isWhitespace).count
+            #expect((1...3).contains(count))
+            longestPreview = max(longestPreview, count)
+        }
+        defer { observation.cancel() }
         dictation.start(preferences, editSelection: editing)
         try #require(dictation.phase == .listening)
         try await input.play()
+        #expect(longestPreview == (smart == nil ? 3 : 0))
+        #expect(writes == 0)
         #expect(editor.string == "[\(source)]")
         let clock = ContinuousClock()
         let start = clock.now
         var elapsed: Duration?
         dictation.phaseChanged = { phase in if phase == .idle { elapsed = clock.now - start } }
         dictation.release()
+        #expect(dictation.recentWords.isEmpty)
         while dictation.busy && dictation.phase != .review && clock.now - start < .seconds(smart == nil ? 5 : 80) {
             try await Task.sleep(for: .milliseconds(5))
         }
+        #expect(dictation.recentWords.isEmpty)
         if editing {
             try #require(dictation.phase == .review)
             #expect(writes == 0)
