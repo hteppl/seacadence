@@ -25,17 +25,20 @@ func draw(_ pixels: Int, at target: URL) throws {
         xRadius: 185 * scale, yRadius: 185 * scale
     ).fill()
 
-    // At Finder's smallest size, leave enough space for each bar to read separately.
-    let small = pixels <= 32
-    let heights: [CGFloat] = small ? [128, 320, 512, 256, 128] : [106, 230, 406, 242, 512, 310, 372, 206, 106]
-    let step: CGFloat = (small ? 128 : 70) * scale
+    // Keep the same five bars at both display scales. Leave room for the
+    // highlights and shadows macOS applies to each bar in the Dock.
+    let heights: [CGFloat] = [160, 376, 544, 312, 160]
+    let step = (136 * scale).rounded()
+    let thickness = (88 * scale).rounded()
     NSColor(srgbRed: 0, green: 122.0 / 255, blue: 1, alpha: 1).setFill()
     for (index, height) in heights.enumerated() {
-        let center = 512 * scale + CGFloat(index - heights.count / 2) * step
-        let width = pixels == 16 && index == 2 ? 2 : (small ? 64 : 46) * scale
-        var x = center - width / 2
-        if small { x = x.rounded(index < heights.count / 2 ? .down : .up) }
-        let rect = NSRect(x: x, y: (512 - height / 2) * scale, width: width, height: height * scale)
+        // Snap the edges to whole pixels, rounding outwards on either side.
+        let offset = index - heights.count / 2
+        let center = 512 * scale + CGFloat(offset) * step
+        let width = offset == 0 ? (thickness / 2).rounded(.up) * 2 : thickness
+        let x = (center - width / 2).rounded(offset < 0 ? .down : .up)
+        let halfHeight = (height * scale / 2).rounded()
+        let rect = NSRect(x: x, y: 512 * scale - halfHeight, width: width, height: 2 * halfHeight)
         NSBezierPath(roundedRect: rect, xRadius: width / 2, yRadius: width / 2).fill()
     }
     try bitmap.representation(using: .png, properties: [:])!.write(to: target)
