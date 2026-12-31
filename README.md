@@ -9,11 +9,11 @@
 </p>
 
 <p align="center">
-  <a href="Sources/Seacadence/main.swift"><img src="https://img.shields.io/badge/version-0.3.0-0068d9" alt="Source version 0.3.0"></a>
+  <a href="Sources/Seacadence/main.swift"><img src="https://img.shields.io/badge/version-v0.3.0-0068d9" alt="Source version v0.3.0"></a>
   <a href="https://github.com/hteppl/seacadence/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/hteppl/seacadence/build.yml?label=build&event=push" alt="Build status"></a>
   <img src="https://img.shields.io/badge/macOS-13%2B-1d1d1f?logo=apple&logoColor=white" alt="macOS 13 or later">
   <img src="https://img.shields.io/badge/Apple%20silicon-1d1d1f" alt="Tested on Apple silicon">
-  <a href="#privacy-and-safety"><img src="https://img.shields.io/badge/dictation-offline-1b7a37" alt="Offline dictation"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1b7a37" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Swift-6-f05138?logo=swift&logoColor=white" alt="Swift 6">
   <img src="https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-0068d9" alt="SwiftUI and AppKit">
 </p>
@@ -73,11 +73,9 @@ To edit a sentence, download the model in **Settings → Smart** and enable **Vo
 - In detected terminals and some IDE editors, Seacadence offers **Copy** for text with line breaks or tabs. This avoids submitting a command by accident.
 - Smart can change the meaning of a sentence. Check important text. If Smart changed the last dictation, **Copy original** in the menu bar retrieves the transcript.
 
-See the [dictation guide](docs/dictation.md) for language packs, key behavior, app-specific settings and recovery.
-
 ## Install
 
-Seacadence 0.3.0 targets macOS 13 or later. It has been tested on an Apple M4 running macOS 26.3.1. Intel Macs and macOS 13 still need testing.
+Seacadence v0.3.0 targets macOS 13 or later. It has been tested on an Apple M4 running macOS 26.3.1. Intel Macs and macOS 13 still need testing.
 
 1. [Download the source](https://github.com/hteppl/seacadence/archive/refs/heads/main.zip), unzip it and [build the app](#build-from-source).
 2. Drag `dist/Seacadence.app` to Applications and open it.
@@ -98,6 +96,8 @@ After rebuilding with an ad hoc signature, macOS may ask for access again. If Ac
 | Build | Swift Package Manager and CMake |
 | Tests | Swift Testing and [GitHub Actions](.github/workflows/build.yml) |
 
+The interface and packaging adapt code from [Searoom](https://github.com/hteppl/searoom/tree/3f37736). See the [third-party credits](packaging/Licenses/README.txt) and [license files](packaging/Licenses).
+
 ## Build from source
 
 You need the Xcode command line tools with Swift 6 and the macOS SDK, Git, CMake 3.20 or newer, and Rust with Cargo. Tested with Swift 6.3.2 and Rust 1.94.0. Run the first command from the repository root to build the app. The other two run optional tests.
@@ -112,6 +112,8 @@ The first build downloads the pinned engine sources and base models. The build s
 
 Omit `--app-only` to also create a DMG. To sign with a Developer ID, set `SIGN_IDENTITY` before building. The script does not notarize or publish the app.
 
+Use the same name for the Git tag and the GitHub release, such as `v0.3.0`. The app bundle and DMG filename use the numeric version without the `v`.
+
 ## Where things live
 
 Settings and dictionary entries live in macOS user defaults. In `~/Library/Application Support/Seacadence`, `Models/` holds optional downloads and `Activity/activity.json` holds daily totals and any history you enable. The file is unencrypted.
@@ -122,9 +124,9 @@ Settings and dictionary entries live in macOS user defaults. In `~/Library/Appli
 | [Sources/Seacadence/UI](Sources/Seacadence/UI) | Menu bar panel, recording overlay and main window |
 | [Sources/CTinyASR](Sources/CTinyASR) | Swift access to the TinyASR C API |
 | [Smart](Smart) | Local text editor and its CMake build |
-| [Tests](Tests) | Unit tests, speech integration tests and [insertion experiments](docs/input-methods.md) |
+| [Tests](Tests) | Unit tests, speech integration tests and [insertion experiments](Tests/SeacadenceTests/InputMethodExperiments.swift) |
 | [packaging](packaging) | App icon, bundle, signing and DMG scripts |
 
-## Third-party licenses
+## License
 
-The interface and packaging adapt code from [Searoom](https://github.com/hteppl/searoom/tree/3f37736). See the [component credits](packaging/Licenses/README.txt) and [license files](packaging/Licenses).
+MIT
