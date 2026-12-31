@@ -1,96 +1,129 @@
 <p align="center">
-  <img src=".github/assets/icon.png" width="128" alt="Seacadence">
+  <img src=".github/assets/icon.webp" width="160" alt="Seacadence icon">
 </p>
 
 <h1 align="center">Seacadence</h1>
-<p align="center"><em>Speak anywhere. Type nothing.</em></p>
-
-Seacadence is a macOS menu bar app for offline dictation. Hold **Fn**, speak, then release to insert the final text. Russian, English and Ukrainian work with the bundled models. Eight more languages and a local text editor are available as optional downloads.
 
 <p align="center">
-  <img src=".github/assets/overview.png" width="49%" alt="Overview with word counts, speaking time and estimated typing time saved">
-  <img src=".github/assets/dictionary.png" width="49%" alt="Dictionary with sample names, spelling hints and replacements">
+  A macOS menu bar app for offline dictation.<br>Speak anywhere. Type nothing.
 </p>
-<p align="center"><sub>SwiftUI previews with sample data. See <a href=".github/assets/settings.png">Settings</a> and <a href=".github/assets/history.png">History</a>.</sub></p>
 
-## Local development build · 0.3.0
+<p align="center">
+  <a href="Sources/Seacadence/main.swift"><img src="https://img.shields.io/badge/version-0.3.0-0068d9" alt="Source version 0.3.0"></a>
+  <a href="https://github.com/hteppl/seacadence/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/hteppl/seacadence/build.yml?label=build&event=push" alt="Build status"></a>
+  <img src="https://img.shields.io/badge/macOS-13%2B-1d1d1f?logo=apple&logoColor=white" alt="macOS 13 or later">
+  <img src="https://img.shields.io/badge/Apple%20silicon-1d1d1f" alt="Tested on Apple silicon">
+  <a href="#privacy-and-safety"><img src="https://img.shields.io/badge/dictation-offline-1b7a37" alt="Offline dictation"></a>
+  <img src="https://img.shields.io/badge/Swift-6-f05138?logo=swift&logoColor=white" alt="Swift 6">
+  <img src="https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-0068d9" alt="SwiftUI and AppKit">
+</p>
 
-The minimum deployment target is macOS 13. Development and synthetic speech tests have run on an Apple M4 with macOS 26.3.1. Live microphone, global shortcuts, editor compatibility, Intel and macOS 13 still need verification.
+<p align="center">
+  <a href="#install"><b>Install</b></a> ·
+  <a href="#keyboard-shortcuts">Keyboard shortcuts</a> ·
+  <a href="#privacy-and-safety">Privacy and safety</a> ·
+  <a href="#build-from-source">Build from source</a>
+</p>
 
-In **Settings**, allow **Microphone** to capture your voice and **Accessibility** to detect the shortcut and write into the focused editor. After rebuilding an ad hoc signed app you may need to grant access again. Choose a microphone and optionally enable **Launch at login**. Close the window to keep the app in the menu bar. Choose **Quit** there to stop it.
+<p align="center">
+  <img src=".github/assets/window.webp" width="49%" alt="Overview with speaking time, estimated time saved and a week of word counts">
+  <img src=".github/assets/dictionary.webp" width="49%" alt="Dictionary with spoken phrases and the spellings to use for names and technical terms">
+  <img src=".github/assets/panel.webp" width="49%" alt="Menu bar panel with the dictation key, daily totals and microphone">
+  <img src=".github/assets/languages.webp" width="49%" alt="Languages for automatic detection and optional downloads">
+</p>
+
+<p align="center"><sub>The screenshots show example data.</sub></p>
+
+Click where you want to type. Hold **Fn**, wait for the blue wave and speak. When you release the key, Seacadence inserts the finished text at the cursor. If you selected a sentence first, your words replace it.
+
+## What it does
+
+- Recognizes Russian, English and Ukrainian offline. **Auto** picks one language per dictation. In **Settings → Language → Manage**, choose which languages to listen for and which to use when a short phrase is ambiguous.
+- Uses your **Dictionary** to spell names and technical terms. For example, enter “Сирум” as the spoken phrase and “Searoom” as the written term.
+- Expands a **Voice shortcut** when you say it on its own in Clean or Smart. You can say “my signature” to insert your full sign-off.
+- Lets you choose how much to change after transcription.
+  - **Raw** keeps the recognizer’s wording and punctuation.
+  - **Clean** applies your replacements, tidies spacing and removes simple repeats. It turns “через десять минут” into “через 10 минут”. This is the default.
+  - **Smart** uses an optional local model to handle corrections and filler words, or turn speech into a list or an email.
+- Lets you set different terms, shortcuts, formatting and insertion methods for each app. For example, keep line breaks in Notes and use a single line in a chat.
+- Shows how many words you dictated and how much typing time you saved. The estimate assumes 40 typed words per minute.
+- Stays in the menu bar when you close the window. Click the waveform to copy your last dictation, open settings or **Quit**.
+
+## Keyboard shortcuts
 
 | Action | Default shortcut |
-| --- | --- |
-| Dictate into the current field or replace its selection | Hold Fn and release to insert |
-| Start hands-free dictation | Double-tap Fn, then tap once to finish |
-| Discard a recording, pending edit or preview | Esc |
-| Insert the last completed dictation at the current cursor | ⌃⌘V |
-| Give an instruction for selected text | Hold ⌃⌥E with Voice edits enabled |
+|---|---|
+| Dictate at the cursor or replace selected text | Hold **Fn** and release to insert |
+| Dictate hands-free | Double-tap **Fn**, then tap once to finish |
+| Cancel a recording, edit or preview | **Esc** |
+| Insert the last dictation in the current field | **⌃⌘V** |
+| Edit selected text by voice | Hold **⌃⌥E** with **Voice edits** enabled |
 
-### Change the dictation key
+To change the dictation key, click **Fn** in [Settings](.github/assets/settings.webp), then press and release a new key. You can choose a modifier such as right Control, a letter or Space. A quick tap still types the letter or space. Hold it for 0.3 seconds to dictate.
 
-In **Settings**, click the key in **Hold Fn to dictate**. Press and release one key to save it. Press **Esc** to cancel, or choose **Reset to Fn** to restore the default. The assignment follows the physical key when you switch keyboard layouts. Some system and media keys are handled by macOS before Seacadence receives them.
+To edit a sentence, download the model in **Settings → Smart** and enable **Voice edits**. Select the sentence, hold **⌃⌥E** and say “Make this a question.” Release the keys, review the result and choose **Replace**, **Copy** or **Cancel**.
 
-- **Fn, Control, Option, Command and Shift** support hold and hands-free double-tap. Left and right modifiers are distinct. If Globe switches keyboards, check its action in macOS Keyboard settings.
-- **Letters, Space, arrows and other ordinary keys** keep their usual action on a quick tap. Hold for 0.3 seconds to dictate instead of repeating the key. Two taps still type twice. Keyboard shortcuts with modifiers keep working.
-- **Caps Lock** starts dictation on one press and stops it on the next. It still changes capitalization.
+## Privacy and safety
 
-You can change the reinsert shortcut to ⌃⇧V or disable it. The default language is Russian. **Auto** detects a single language per dictation. Use **Language → Manage** to choose candidates and a preferred language for short, uncertain phrases. The three extra packs cover French and German, Spanish, Italian and Portuguese, and Polish, Czech and Slovak.
+- Speech recognition and text editing run on your Mac. Audio stays in memory. The app contacts Hugging Face only when you choose to download a model.
+- **History is off by default.** Seacadence keeps the last dictation in memory and saves daily totals. If you turn on [History](.github/assets/history.webp), it saves text, language, time and app name locally for seven days by default. Turning it off deletes the saved entries.
+- If the field changes, is protected or refuses the text, Seacadence offers **Copy**. Before replacing a selection after a voice edit, it checks that the original field, range and text still match.
+- **Automatic** insertion uses Accessibility in native fields and pastes in many web and desktop editors. Other apps can read the clipboard during a paste. Seacadence restores its previous contents only if nothing else changed them.
+- In detected terminals and some IDE editors, Seacadence offers **Copy** for text with line breaks or tabs. This avoids submitting a command by accident.
+- Smart can change the meaning of a sentence. Check important text. If Smart changed the last dictation, **Copy original** in the menu bar retrieves the transcript.
 
-## Formatting and dictionary
+See the [dictation guide](docs/dictation.md) for language packs, key behavior, app-specific settings and recovery.
 
-- **Raw** keeps TinyASR's wording and punctuation.
-- **Clean** is the default. It applies explicit replacements, tidies spacing and simple repeats, and formats some unambiguous amounts such as “через десять минут” → “через 10 минут”.
-- **Smart** uses a local model for self-corrections, filler words, lists and emails. In **Settings → Smart**, download Qwen3.5-2B (1.28 GB), select Smart formatting and choose Automatic, List or Email. Clean runs until the model is ready. Smart can change meaning or miss corrections. Check important text. Use **Copy original** in the menu bar to recover the last changed dictation. If editing fails the original transcript is used.
+## Install
 
-In **Dictionary**, add a written term to guide the recognizer. Up to 32 distinct hints go to the local decoder. Add a spoken phrase for a case-insensitive whole-phrase replacement, for example “Сирум” → “Searoom”. A **Voice shortcut** expands only when spoken on its own. Its saved text goes through unchanged in Clean and Smart. Choose **Add app** to give an app its own terms, shortcuts, formatting mode, text style, insertion method or Smart layout. App-specific entries take priority.
+Seacadence 0.3.0 targets macOS 13 or later. It has been tested on an Apple M4 running macOS 26.3.1. Intel Macs and macOS 13 still need testing.
 
-## Text insertion
+1. [Download the source](https://github.com/hteppl/seacadence/archive/refs/heads/main.zip), unzip it and [build the app](#build-from-source).
+2. Drag `dist/Seacadence.app` to Applications and open it.
+3. In **Settings**, allow **Microphone** to capture your voice and **Accessibility** to detect the shortcut and insert text.
+4. Choose a language and microphone. Russian is the default. Turn on **Launch at login** if you want Seacadence to start with your Mac.
 
-Leave **Settings → Insertion method** on **Automatic**. Seacadence uses the focused field, its Accessibility ancestors and the app to choose how to insert the final text. Reinsert uses the current destination’s settings.
+After rebuilding with an ad hoc signature, macOS may ask for access again. If Accessibility still shows an older copy, remove it from the list and add the app in Applications.
 
-| Destination | Automatic behavior |
-| --- | --- |
-| Native fields | Replace the selection through Accessibility. Fall back to a single ⌘V only if selection writes are unsupported. |
-| Web editors, Electron, Codex and Telegram Desktop | Send one ⌘V to the focused app. |
-| Detected terminals and ambiguous IDE text areas, including JetBrains IDEs | Paste a single line. Offer **Copy** for line breaks, tabs or control characters. This can also affect code editors where the app exposes the same role for both. |
+## Built with
 
-If a particular app needs an override, choose **Dictionary → Add app → Insertion**. **Direct** uses Accessibility only. **Paste** uses the clipboard. **Typing** sends a short Unicode key event without the clipboard. This experimental option is limited to 20 UTF-16 code units and a single line. Some apps ignore Unicode events. Terminal protections apply to every method. See the [input experiments](docs/input-methods.md) for test coverage and limitations.
+| | |
+|---|---|
+| Language | Swift 6 with strict concurrency checks |
+| Interface | SwiftUI and AppKit, light and dark |
+| Audio | AVAudioEngine and AVAudioConverter, 16 kHz mono |
+| Recognition | [TinyASR](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), [Telegram’s INT4 models](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models), [Silero VAD](https://github.com/snakers4/silero-vad), TinyLID and TinyPar |
+| Smart editing | [llama.cpp](https://github.com/ggml-org/llama.cpp/tree/7b923e60af99239b876f33c192b736623ab573cf) with Metal and an optional [Qwen3.5-2B](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/tree/f6d5376be1edb4d416d56da11e5397a961aca8ae) model |
+| Build | Swift Package Manager and CMake |
+| Tests | Swift Testing and [GitHub Actions](.github/workflows/build.yml) |
 
-### Voice edits
+## Build from source
 
-After downloading the model, enable **Voice edits** in Settings. Select text in an editor, hold ⌃⌥E and describe a change. Release and review the result. Choose **Replace**, **Copy** or **Cancel**. Seacadence checks the original field, range and selected text again before replacing it. The editor must expose the selection through Accessibility. The limit is 4,000 UTF-16 code units. Long inputs and answers can also exceed the model's token limits. A failed edit leaves the selection untouched.
+You need the Xcode command line tools with Swift 6 and the macOS SDK, Git, CMake 3.20 or newer, and Rust with Cargo. Tested with Swift 6.3.2 and Rust 1.94.0. Run the first command from the repository root to build the app. The other two run optional tests.
 
-## Privacy and recovery
-
-- Speech and text processing run locally. Only explicit model downloads contact Hugging Face. Seacadence checks downloaded files against pinned SHA-256 digests. Audio stays in memory. The Smart helper receives text over anonymous pipes and exits after each request.
-- **History is off by default.** The app keeps the latest dictation in memory for recovery. Settings, dictionary entries and daily counts persist. Overview estimates time saved relative to typing at 40 words per minute. Speaking speed uses the words spoken before shortcut expansion.
-- If enabled, history saves the final text, time, language and app name as local, unencrypted JSON in `~/Library/Application Support/Seacadence/Activity`. Search, copy, delete individual entries or clear the history. Retention defaults to seven days. Turning history off clears saved entries. Voice editing instructions and selected text stay out of history.
-- If focus changes, a protected field is detected or insertion fails, use **Copy**. Paste temporarily exposes the text to local clipboard readers. Seacadence restores the previous items only if the clipboard remains unchanged. If nobody requests the text within 1.5 seconds, the app offers **Copy**. A clipboard manager may read the text first. Neither a read nor a successful Accessibility call guarantees the editor accepted it. Seacadence avoids automatic retries after ambiguous results.
-- Smart uses a separate local process with a 4,096-token context. Its first run can take longer while Metal compiles shaders. The optional model can be removed from Settings. The base recognizer works independently.
-
-## Build and test
-
-Use Swift 6 with the macOS SDK, Git, CMake 3.20 or newer and Rust with Cargo. Tested with Swift 6.3.2 and Rust 1.94.0. Run from the repository root.
-
-```sh
-scripts/bootstrap.sh
-packaging/test.sh
-packaging/build.sh --app-only
+```bash
+./packaging/build.sh --app-only    # dist/Seacadence.app
+./packaging/test.sh                # run the test suite
+./scripts/smoke.sh                 # test dictation with the macOS Milena voice
 ```
 
-Bootstrap builds the pinned TinyASR C API and checks the four base model archives. The app build also compiles a pinned llama.cpp helper with embedded Metal source. Source archives and build caches live under ignored directories. The local app is in `dist/Seacadence.app`. No Smart weights are bundled. Signing is ad hoc by default. The build script accepts `SIGN_IDENTITY` for Developer ID signing. It does not notarize or publish the app.
+The first build downloads the pinned engine sources and base models. The build script checks the model files, builds the local editor and signs the app ad hoc. The optional Smart model is a separate download in Settings.
 
-Run `scripts/smoke.sh` with the macOS Milena voice installed to feed paced synthetic speech through the audio converter, recognition queue, Clean and an offscreen NSTextView. This substitutes the microphone and system Accessibility calls. Set `SEACADENCE_SMART_MODEL` to an existing Qwen3.5-2B-Q4_K_M.gguf file to include the Smart audio test. The tests never fetch Smart weights. Set `SEACADENCE_DOWNLOAD_TESTS=1` for a separate, opt-in language pack download test in a temporary directory.
+Omit `--app-only` to also create a DMG. To sign with a Developer ID, set `SIGN_IDENTITY` before building. The script does not notarize or publish the app.
 
-```sh
-afconvert -f WAVE -d LEI16@16000 -c 1 input.aiff /tmp/phrase.wav
-.build/release/Seacadence --transcribe /tmp/phrase.wav auto --languages ru,en,uk --preferred ru
-.build/release/Seacadence --transcribe /tmp/phrase.wav ru --hint 'pull request' --hint Xcode --weight 1.5 --runs 5
-```
+## Where things live
 
-The explicit file command prints its transcript to stdout. It accepts mono 16 kHz audio and an installed language code or Auto. The first result time measures milliseconds of input audio. The finish time measures the final decoder call alone.
+Settings and dictionary entries live in macOS user defaults. In `~/Library/Application Support/Seacadence`, `Models/` holds optional downloads and `Activity/activity.json` holds daily totals and any history you enable. The file is unencrypted.
 
-## Acknowledgements
+| Path | Purpose |
+|---|---|
+| [Sources/Seacadence/Core](Sources/Seacadence/Core) | Audio capture, shortcuts, recognition, formatting and text insertion |
+| [Sources/Seacadence/UI](Sources/Seacadence/UI) | Menu bar panel, recording overlay and main window |
+| [Sources/CTinyASR](Sources/CTinyASR) | Swift access to the TinyASR C API |
+| [Smart](Smart) | Local text editor and its CMake build |
+| [Tests](Tests) | Unit tests, speech integration tests and [insertion experiments](docs/input-methods.md) |
+| [packaging](packaging) | App icon, bundle, signing and DMG scripts |
 
-Seacadence uses [TinyASR](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), [Telegram's INT4 models](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models), [Silero VAD](https://github.com/snakers4/silero-vad), [llama.cpp](https://github.com/ggml-org/llama.cpp/tree/7b923e60af99239b876f33c192b736623ab573cf) and optional [Qwen3.5-2B GGUF weights](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/tree/f6d5376be1edb4d416d56da11e5397a961aca8ae). The UI and packaging adapt code from [Searoom](https://github.com/hteppl/searoom/tree/3f37736). See [third-party licenses](packaging/Licenses).
+## Third-party licenses
+
+The interface and packaging adapt code from [Searoom](https://github.com/hteppl/searoom/tree/3f37736). See the [component credits](packaging/Licenses/README.txt) and [license files](packaging/Licenses).
