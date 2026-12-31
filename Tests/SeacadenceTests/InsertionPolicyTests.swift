@@ -132,18 +132,20 @@ struct InsertionPolicyTests {
         #expect(board.string(forType: .string) == "Before")
     }
 
-    @Test func doesNotOverwriteNewCopyAfterEarlyReader() async throws {
+    @Test func doesNotOverwriteNewCopyAfterEarlyReader() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let editor = target("com.apple.Safari")
         let insertion = TextInsertion(pasteboard: board, focusedTarget: { editor }, sendPaste: { _ in true })
         try #require(insertion.insert("Text", into: editor))
-        #expect(board.string(forType: .string) == "Text")
-        try await Task.sleep(for: .milliseconds(250))
-        #expect(board.string(forType: .string) == "Text")
+        try #require(board.string(forType: .string) == "Text")
+
+        // Simulate an external copy before the scheduled restore can run.
         board.clearContents()
-        board.setString("Other", forType: .string)
-        try await Task.sleep(for: .milliseconds(400))
+        try #require(board.setString("Other", forType: .string))
+        let change = board.changeCount
+        insertion.restoreClipboardIfNeeded()
+        #expect(board.changeCount == change)
         #expect(board.string(forType: .string) == "Other")
     }
 }
