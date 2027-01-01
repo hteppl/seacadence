@@ -134,6 +134,21 @@ struct HistoryView: View {
     @State private var query = ""
     @State private var copied: UUID?
     @State private var confirmation: Confirmation?
+    @State private var export: HistoryExport?
+    @State private var filtered: (request: Search, entries: [ActivityStore.Entry])?
+
+    // Entries are immutable. A prepend changes the first ID and a deletion
+    // changes the count, so unrelated redraws don't need another full scan.
+    private struct Search: Equatable, Sendable {
+        let term: String
+        let newest: UUID?
+        let count: Int
+    }
+
+    private var search: Search {
+        Search(term: query.trimmingCharacters(in: .whitespacesAndNewlines),
+               newest: store.entries.first?.id, count: store.entries.count)
+    }
 
     private enum Confirmation: Identifiable {
         case disable, clear, delete(UUID), shorten(ActivityStore.Retention)
@@ -149,6 +164,19 @@ struct HistoryView: View {
     }
 
     var body: some View {
+        Group {
+            if let export, store.historyEnabled {
+                HistoryExportView(store: store, export: export) { self.export = nil }
+            } else {
+                history
+            }
+        }
+        .onChange(of: search) { _ in
+            if let export, !store.stillContains(export) { self.export = nil }
+        }
+    }
+
+    private var history: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("History").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
@@ -166,26 +194,18 @@ struct HistoryView: View {
                     }
                     .fixedSize()
                     Spacer()
+                    Button { export = store.historyExport() } label: {
+                        Label("Export all", systemImage: "square.and.arrow.down")
+                    }
+                    .buttonStyle(.plainGray)
+                    .disabled(store.entries.isEmpty || store.failure == .read)
+                    .padding(.trailing, 6)
                     Button("Clear history") { confirmation = .clear }
                         .buttonStyle(.textLink).disabled(store.entries.isEmpty)
                 }
                 TextField("Search text or app", text: $query).textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Search text or app")
-                let matches = store.matching(query)
-                if matches.isEmpty {
-                    Text(store.entries.isEmpty ? "Your next dictation will appear here." : "No matching dictations.")
-                        .foregroundColor(Theme.soft)
-                    Spacer()
-                } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 12) {
-                            ForEach(matches) { entry in
-                                Separator()
-                                entryRow(entry)
-                            }
-                        }
-                    }
-                }
+                results
             } else if store.failure != .read {
                 Text("History is off. Turn it on to save text, language and app names on this Mac. Audio is never saved.")
                     .foregroundColor(Theme.soft).fixedSize(horizontal: false, vertical: true)
@@ -200,6 +220,20 @@ struct HistoryView: View {
         .font(.system(size: 13))
         .foregroundColor(Theme.ink)
         .onAppear { store.refresh() }
+        .onDisappear { filtered = nil }
+        .task(id: search) {
+            filtered = nil
+            let request = search
+            guard !request.term.isEmpty, request.count > 0 else { return }
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            let lookup = Task.detached(priority: .userInitiated) { [entries = store.entries] in
+                ActivityStore.matching(request.term, in: entries)
+            }
+            let matches = await withTaskCancellationHandler {
+                await lookup.value
+            } onCancel: { lookup.cancel() }
+            if !Task.isCancelled, request == search { filtered = (request, matches) }
+        }
         .alert(item: $confirmation) { action in
             Alert(
                 title: Text(action.title),
@@ -212,6 +246,26 @@ struct HistoryView: View {
             guard copied != nil else { return }
             do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
             copied = nil
+        }
+    }
+
+    @ViewBuilder private var results: some View {
+        let request = search
+        let current = request.term.isEmpty || request.count == 0
+            ? store.entries : (filtered?.request == request ? filtered?.entries : nil)
+        if let current, !current.isEmpty {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    ForEach(current) { entry in
+                        Separator()
+                        entryRow(entry)
+                    }
+                }
+            }
+        } else {
+            let empty = store.entries.isEmpty ? "Your next dictation will appear here." : "No matching dictations."
+            Text(current == nil ? "Searching…" : empty).foregroundColor(Theme.soft)
+            Spacer()
         }
     }
 

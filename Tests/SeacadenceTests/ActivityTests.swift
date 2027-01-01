@@ -34,6 +34,36 @@ struct ActivityTests {
         }
     }
 
+    @Test func activityReplacesOlderFilesWithOwnerOnlyPermissions() throws {
+        try isolated { directory in
+            let file = directory.appendingPathComponent("activity.json")
+            let store = ActivityStore(directory: directory)
+            store.setHistoryEnabled(true)
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+            store.record(text: "Private", duration: 1, language: .en, application: nil)
+            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+            #expect(attributes[.posixPermissions] as? Int == 0o600)
+            #expect(ActivityStore(directory: directory).entries.map(\.text) == ["Private"])
+            store.setHistoryEnabled(false)
+            #expect(try !savedData(in: directory).contains("Private"))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["activity.json"])
+        }
+    }
+
+    @Test func backgroundSearchPreservesOrderAndDiscardsCancelledResults() async {
+        let entries = (0..<2_000).map { index in
+            ActivityStore.Entry(id: UUID(), date: .now, text: index == 0 ? "Заметки" : "Текст",
+                                language: .ru, application: index == 1_999 ? "Заметки" : nil)
+        }
+        let matches = await Task.detached { ActivityStore.matching(" ЗАМЕТКИ ", in: entries) }.value
+        #expect(matches.map(\.id) == [entries[0].id, entries[1_999].id])
+        let cancelled = await Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return ActivityStore.matching("Текст", in: entries)
+        }.value
+        #expect(cancelled.isEmpty)
+    }
+
     @Test func skipsSilenceAndInvalidDurations() throws {
         try isolated { directory in
             let store = ActivityStore(directory: directory)

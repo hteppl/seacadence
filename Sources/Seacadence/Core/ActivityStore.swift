@@ -52,7 +52,7 @@ final class ActivityStore: ObservableObject {
         var id: Date { date }
     }
 
-    struct Entry: Identifiable, Codable {
+    struct Entry: Identifiable, Codable, Sendable {
         let id: UUID
         let date: Date
         let text: String
@@ -150,11 +150,42 @@ final class ActivityStore: ObservableObject {
     }
 
     func matching(_ query: String) -> [Entry] {
+        Self.matching(query, in: entries)
+    }
+
+    nonisolated static func matching(_ query: String, in history: [Entry]) -> [Entry] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return entries }
-        return entries.filter {
-            $0.text.localizedCaseInsensitiveContains(term) || $0.application?.localizedCaseInsensitiveContains(term) == true
+        guard !term.isEmpty else { return history }
+        var matches: [Entry] = []
+        for entry in history {
+            if Task.isCancelled { return [] }
+            if entry.text.localizedCaseInsensitiveContains(term) || entry.application?.localizedCaseInsensitiveContains(term) == true {
+                matches.append(entry)
+            }
         }
+        return matches
+    }
+
+    func historyExport() -> HistoryExport? {
+        refresh()
+        guard historyEnabled, failure != .read, !entries.isEmpty else { return nil }
+        return HistoryExport(entries: entries)
+    }
+
+    func canSave(_ export: HistoryExport, to destination: URL) -> Bool {
+        guard destination.isFileURL,
+              destination.resolvingSymlinksInPath().path.caseInsensitiveCompare(
+                file.resolvingSymlinksInPath().path
+              ) != .orderedSame else { return false }
+        refresh()
+        return stillContains(export)
+    }
+
+    func stillContains(_ export: HistoryExport) -> Bool {
+        guard historyEnabled, failure != .read, entries.count >= export.entries.count else { return false }
+        // All saved entries were in the preview. New entries only prepend, so
+        // an intact snapshot is still the exact suffix, even after a long save panel.
+        return entries.suffix(export.entries.count).elementsEqual(export.entries) { $0.id == $1.id }
     }
 
     func setHistoryEnabled(_ enabled: Bool) {
@@ -254,7 +285,7 @@ final class ActivityStore: ObservableObject {
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             try directory.setResourceValues(values)
-            try JSONEncoder().encode(snapshot).write(to: file, options: .atomic)
+            try PrivateFile.write(JSONEncoder().encode(snapshot), to: file)
             failure = nil
         } catch {
             failure = .write
