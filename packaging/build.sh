@@ -28,6 +28,7 @@ swift packaging/icon.swift "$work/Seacadence.icns"
 cp "$work/Seacadence.icns" "$resources/"
 cp .local/models/{en-ru-uk.tzf,silero_vad.onnx,tinypar.tpar,tinylid.bin} "$resources/Models/"
 ditto packaging/Licenses "$resources/Licenses"
+cp LICENSE "$resources/Licenses/Seacadence.txt"
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -72,6 +73,16 @@ else
     codesign --force --sign - "$app"
 fi
 codesign --verify --deep --strict "$app"
+# Check the assembled executables before replacing any existing build.
+for binary in "$app/Contents/MacOS/Seacadence" "$helper"; do
+    test -x "$binary"
+    test "$(lipo -archs "$binary")" = "$(uname -m)"
+    if otool -L "$binary" | grep -E '^[[:space:]]+(/Users/|/opt/|/usr/local/|/private/|/Volumes/)'; then
+        echo "Unexpected dependency outside macOS in $binary" >&2
+        exit 1
+    fi
+done
+test "$("$app/Contents/MacOS/Seacadence" --version)" = "$version"
 
 if [[ ${1:-} != --app-only ]]; then
     ln -s /Applications "$stage/Applications"
