@@ -46,12 +46,17 @@ enum EditorKind: Equatable, Sendable {
         "com.openai.codex", "com.tdesktop.telegram"
     ]
 
+    static func isJetBrains(_ bundleID: String?) -> Bool {
+        let id = bundleID?.lowercased() ?? ""
+        return id.hasPrefix("com.jetbrains.") || id.hasPrefix("org.jetbrains.")
+            || id == "com.google.android.studio" || id.hasPrefix("com.google.android.studio.")
+    }
+
     static func classify(bundleID: String?, role: String?, traits: EditorTraits) -> Self {
         let id = bundleID?.lowercased() ?? ""
         if traits.terminal || terminalHosts.contains(id) { return .terminal }
         if traits.codeEditor { return .custom }
-        let jetBrains = id.hasPrefix("com.jetbrains.") || id.hasPrefix("org.jetbrains.")
-            || id == "com.google.android.studio" || id.hasPrefix("com.google.android.studio.")
+        let jetBrains = isJetBrains(id)
         let codeHost = id == "com.microsoft.vscode" || id == "com.microsoft.vscodeinsiders"
             || id.hasPrefix("com.microsoft.vscode.")
             || id == "com.todesktop.230313mzl4w4u92" || id == "com.cursor.cursor"

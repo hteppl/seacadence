@@ -96,6 +96,79 @@ struct ShortcutCaptureTests {
         return event
     }
 
+    @Test func secureInputBeginningAfterKeyDownPreventsRecording() async throws {
+        let hotKey = try listener(kVK_Function)
+        defer { hotKey.handle = { _ in }; hotKey.reset() }
+        var actions: [KeyState.Action] = []
+        hotKey.handle = { actions.append($0) }
+        let event = try key(kVK_Function, flags: .maskSecondaryFn)
+        _ = hotKey.receive(.flagsChanged, event: event) { _ in Issue.record("Unexpected replay") }
+        hotKey.secureInput = { true }
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        #expect(actions == [.cancel])
+    }
+
+    @Test(arguments: [true, false])
+    func onlyOurMarkedInputBypassesFnAndManualInputPrecedesCancellation(foreignPID: Bool) throws {
+        let hotKey = try listener(kVK_Function)
+        defer { hotKey.handle = { _ in }; hotKey.reset() }
+        var events: [String] = []
+        hotKey.externalInput = { events.append($0 ? "mouse" : "key") }
+        hotKey.handle = { events.append($0 == .cancel ? "cancel" : "unexpected") }
+        func send(_ type: CGEventType, _ event: CGEvent) {
+            let swallowed = hotKey.receive(type, event: event) { _ in Issue.record("Unexpected replay") }
+            #expect(!swallowed)
+        }
+        send(.flagsChanged, try key(kVK_Function, flags: .maskSecondaryFn))
+        hotKey.active = { true }
+        for code in [kVK_ANSI_V, kVK_Delete] {
+            for down in [true, false] {
+                let event = try key(code, down: down, flags: code == kVK_ANSI_V ? .maskCommand : [])
+                event.setIntegerValueField(.eventSourceUserData, value: HotKey.insertionMarker)
+                event.setIntegerValueField(.eventSourceUnixProcessID, value: Int64(getpid()))
+                send(down ? .keyDown : .keyUp, event)
+            }
+        }
+        #expect(events.isEmpty)
+        let other = try key(kVK_Delete)
+        other.setIntegerValueField(.eventSourceUnixProcessID, value: Int64(getpid()) + (foreignPID ? 1 : 0))
+        if foreignPID { other.setIntegerValueField(.eventSourceUserData, value: HotKey.insertionMarker) }
+        send(.keyDown, other)
+        #expect(events == ["key", "cancel"])
+    }
+
+    @Test func handsFreeReportsClicksAndUnconsumedKeysButNotEscape() throws {
+        let hotKey = try listener(kVK_CapsLock)
+        defer { hotKey.handle = { _ in }; hotKey.reset() }
+        var inputs: [Bool] = []
+        var actions: [KeyState.Action] = []
+        hotKey.externalInput = { inputs.append($0) }
+        hotKey.handle = { actions.append($0) }
+        func send(_ type: CGEventType, _ event: CGEvent) -> Bool {
+            hotKey.receive(type, event: event) { _ in Issue.record("Unexpected replay") }
+        }
+        let arrow = try key(kVK_LeftArrow)
+        #expect(!send(.keyDown, arrow))
+        #expect(try !send(.flagsChanged, key(kVK_CapsLock, flags: .maskAlphaShift)))
+        hotKey.active = { true }
+        let source = try #require(CGEventSource(stateID: .privateState))
+        for (type, button) in [(CGEventType.leftMouseDown, CGMouseButton.left),
+                               (.rightMouseDown, .right), (.otherMouseDown, .center)] {
+            let click = try #require(CGEvent(mouseEventSource: source, mouseType: type,
+                                            mouseCursorPosition: .zero, mouseButton: button))
+            #expect(!send(type, click))
+        }
+        #expect(!send(.keyDown, arrow))
+        arrow.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        #expect(!send(.keyDown, arrow))
+        #expect(try !send(.keyUp, key(kVK_LeftArrow, down: false)))
+        #expect(try !send(.keyDown, key(kVK_ANSI_A)))
+        #expect(actions.isEmpty)
+        #expect(try send(.keyDown, key(kVK_Escape)))
+        #expect(inputs == [true, true, true, false, false, false])
+        #expect(actions == [.cancel])
+    }
+
     @Test func ordinaryTapsGoBackBeforeTheNextInputAndNeverCrossApps() throws {
         let hotKey = try listener(kVK_Space)
         var replayed: [Int64] = []
@@ -124,6 +197,7 @@ struct ShortcutCaptureTests {
     @Test func actualHoldTimerEatsRepeatsAndNeverTypesTheKey() async throws {
         let hotKey = try listener(kVK_ANSI_A)
         defer { hotKey.handle = { _ in }; hotKey.reset() }
+        hotKey.externalInput = { _ in Issue.record("The held shortcut was reported as external input") }
         var actions: [KeyState.Action] = []
         let down = try key(kVK_ANSI_A)
         let up = try key(kVK_ANSI_A, down: false)
@@ -135,6 +209,7 @@ struct ShortcutCaptureTests {
         hotKey.handle = { action in
             actions.append(action)
             if action == .start && actions.count == 1 {
+                hotKey.active = { true }
                 #expect(send(.keyDown, down))
                 #expect(send(.keyUp, up))
             }

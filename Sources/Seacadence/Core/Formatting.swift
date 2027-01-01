@@ -10,7 +10,12 @@ struct DictionaryEntry: Codable, Equatable, Identifiable, Sendable {
     var written: String
 }
 
-enum Formatting {
+/// A snapshot of one dictation's rules. A new profile or dictionary takes
+/// effect on the next recording, never in the middle of a sequence of drafts.
+struct Formatting: Sendable {
+    private let replacements: [String: String]
+    private let regex: NSRegularExpression
+
     static func hints(_ entries: [DictionaryEntry]) -> [String] {
         var seen = Set<String>()
         var hints: [String] = []
@@ -23,13 +28,10 @@ enum Formatting {
         return hints
     }
 
-    static func apply(_ text: String, mode: FormattingMode, entries: [DictionaryEntry]) -> String {
-        guard mode == .clean else { return text }
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-
+    init(entries: [DictionaryEntry]) {
         var replacements: [String: String] = [:]
         for entry in entries {
-            let phrase = key(singleLine(entry.spoken))
+            let phrase = Self.key(Self.singleLine(entry.spoken))
             let term = entry.written.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !phrase.isEmpty, !term.isEmpty, replacements[phrase] == nil else { continue }
             replacements[phrase] = term
@@ -40,27 +42,32 @@ enum Formatting {
             phrase.components(separatedBy: " ").map(NSRegularExpression.escapedPattern)
                 .joined(separator: #"\h+"#)
         }
-        let regex: NSRegularExpression
+        self.replacements = replacements
         if phrases.isEmpty {
-            regex = protected
+            regex = Self.protected
         } else {
-            let pattern = protected.pattern + "|" + left + "(" + phrases.joined(separator: "|") + ")" + right
-            regex = (try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)) ?? protected
+            let pattern = Self.protected.pattern + "|" + Self.left + "(" + phrases.joined(separator: "|") + ")" + Self.right
+            regex = (try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)) ?? Self.protected
         }
+    }
+
+    func clean(_ text: String) -> String {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "" }
         let source = text as NSString
         var output = ""
         var start = 0
         for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
-            output += cleanProse(source.substring(with: NSRange(location: start, length: match.range.location - start)))
+            output += Self.cleanProse(source.substring(with: NSRange(location: start, length: match.range.location - start)))
             let original = source.substring(with: match.range)
             if match.numberOfRanges > 1, match.range(at: 1).location != NSNotFound {
-                output += replacements[key(singleLine(original))] ?? original
+                output += replacements[Self.key(Self.singleLine(original))] ?? original
             } else {
                 output += original
             }
             start = NSMaxRange(match.range)
         }
-        output += cleanProse(source.substring(from: start))
+        output += Self.cleanProse(source.substring(from: start))
         return output
     }
 

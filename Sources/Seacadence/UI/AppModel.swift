@@ -50,6 +50,7 @@ final class AppModel: ObservableObject {
     let activity: ActivityStore
     let dictation: Dictation
     var openWindow: (Section) -> Void = { _ in }
+    var mouseOverRecording: () -> Bool = { false }
     private let worker = SpeechWorker()
     private let hotKey = HotKey()
     private let settingsStore: UserDefaults
@@ -143,6 +144,10 @@ final class AppModel: ObservableObject {
     func launch() {
         synchronizeShortcuts()
         hotKey.active = { [weak self] in self?.dictation.busy == true }
+        hotKey.externalInput = { [weak self] mouse in
+            guard let self, !mouse || !self.mouseOverRecording() else { return }
+            self.dictation.externalInput()
+        }
         hotKey.handle = { [weak self] action in
             guard let self else { return }
             switch action {

@@ -72,6 +72,7 @@ struct Preferences: Codable, Equatable, Sendable {
     var snippets: [VoiceShortcut] = []
     var style: WritingStyle = .standard
     var insertionMethod: InsertionMethod = .automatic
+    var insertionTiming: InsertionTiming = .onRelease
     var smartLayout: SmartLayout = .automatic
     var voiceEditsEnabled = false
     var recordingOverlay: RecordingOverlay = .waveform
@@ -105,13 +106,15 @@ struct Preferences: Codable, Equatable, Sendable {
         return Formatting.hints(entries + phrases)
     }
 
-    func formatted(_ raw: String, language detected: Language) -> RecognitionResult {
+    func formatted(_ raw: String, language detected: Language, using formatter: Formatting? = nil) -> RecognitionResult {
         if mode == .raw { return RecognitionResult(raw: raw, text: raw, language: detected) }
-        let key = VoiceShortcut.key(raw)
-        if !key.isEmpty, let item = snippets.first(where: { VoiceShortcut.key($0.phrase) == key }) {
-            return RecognitionResult(raw: raw, text: item.replacement, language: detected, expanded: true)
+        if !snippets.isEmpty {
+            let key = VoiceShortcut.key(raw)
+            if !key.isEmpty, let item = snippets.first(where: { VoiceShortcut.key($0.phrase) == key }) {
+                return RecognitionResult(raw: raw, text: item.replacement, language: detected, expanded: true)
+            }
         }
-        let clean = Formatting.apply(raw, mode: .clean, entries: entries)
+        let clean = (formatter ?? Formatting(entries: entries)).clean(raw)
         return RecognitionResult(raw: raw, text: mode == .smart ? clean : style.apply(clean), language: detected)
     }
 }
@@ -135,6 +138,7 @@ extension Preferences {
         snippets = try box.decodeIfPresent([VoiceShortcut].self, forKey: .snippets) ?? []
         style = try box.decodeIfPresent(WritingStyle.self, forKey: .style) ?? .standard
         insertionMethod = try box.decodeIfPresent(InsertionMethod.self, forKey: .insertionMethod) ?? .automatic
+        insertionTiming = (try? box.decode(InsertionTiming.self, forKey: .insertionTiming)) ?? .onRelease
         smartLayout = try box.decodeIfPresent(SmartLayout.self, forKey: .smartLayout) ?? .automatic
         voiceEditsEnabled = try box.decodeIfPresent(Bool.self, forKey: .voiceEditsEnabled) ?? false
         recordingOverlay = try box.decodeIfPresent(RecordingOverlay.self, forKey: .recordingOverlay) ?? .waveform
@@ -146,4 +150,5 @@ struct RecognitionResult: Sendable {
     let text: String
     let language: Language
     var expanded = false
+    var beforeParagraphs: String?
 }

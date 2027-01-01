@@ -199,6 +199,8 @@ struct DeferredPress {
 /// Installed on the main run loop only after the user has granted Accessibility.
 @MainActor
 final class HotKey {
+    nonisolated static let insertionMarker: Int64 = 0x5345_4143_4144_454E
+
     var shortcut = Shortcut.fn
     var paused = false {
         didSet {
@@ -226,6 +228,7 @@ final class HotKey {
     }
     var active: () -> Bool = { false }
     var handle: (KeyState.Action) -> Void = { _ in }
+    var externalInput: (_ mouse: Bool) -> Void = { _ in }
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var keys = KeyState()
@@ -273,6 +276,12 @@ final class HotKey {
         }
         guard !paused else { return false }
         let keyboard = type == .keyDown || type == .keyUp || type == .flagsChanged
+        // Let our own insertion events reach the editor without affecting the gesture.
+        if keyboard, event.getIntegerValueField(.eventSourceUserData) == Self.insertionMarker,
+           event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) { return false }
+        if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown, active() {
+            externalInput(true)
+        }
         if !keyboard && deferred == nil { return false }
         let key = keyboard ? event.getIntegerValueField(.keyboardEventKeycode) : -1
         let isRepeat = type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0
@@ -298,8 +307,12 @@ final class HotKey {
             deferPress(DeferredPress(down: down, pid: pid), since: time)
             return true
         }
+        let isActive = active()
         let result = keys.event(type, key: key, flags: event.flags, shortcut: shortcut,
-                                active: active(), now: time, isRepeat: isRepeat)
+                                active: isActive, now: time, isRepeat: isRepeat)
+        // A key passed to the editor can move its cursor even in hands-free mode.
+        // Invalidate the draft before dispatching a possible cancellation.
+        if isActive, type == .keyDown, !result.swallow, key != kVK_Escape { externalInput(false) }
         if let action = result.action { dispatch(action) }
         scheduleTapRelease()
         return result.swallow
@@ -412,7 +425,9 @@ final class HotKey {
         let expected = generation
         DispatchQueue.main.async { [weak self] in
             guard let self, generation == expected else { return }
-            if requiresFocus, pid == nil || frontmostPID() != pid {
+            // Secure input may begin between the event tap and this callback.
+            // Check before starting audio or delivering a queued release.
+            if secureInput() || (requiresFocus && (pid == nil || frontmostPID() != pid)) {
                 reset()
                 return
             }
@@ -438,7 +453,7 @@ final class HotKey {
                     editKeyDown: CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(kVK_ANSI_E)),
                     ordinaryKeyDown: self.physicallyDown(CGKeyCode(self.shortcut.key))
                 )
-                if (!down && self.missedRelease) || !AXIsProcessTrusted() || IsSecureEventInputEnabled() {
+                if (!down && self.missedRelease) || !AXIsProcessTrusted() || self.secureInput() {
                     self.reset()
                 }
                 self.missedRelease = !down

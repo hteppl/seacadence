@@ -130,9 +130,21 @@ private struct SettingsView: View {
 
     private var overlayDetail: String {
         switch model.preferences.recordingOverlay {
-        case .waveform: "Show a blue wave at the bottom of the screen."
+        case .waveform: "Drag the wave to move it. Resize from the bottom right."
         case .hidden: "Show recording status in the menu bar only."
-        default: "Preview the latest words as you speak. They may change."
+        default: "Drag the preview to move it. Resize from the bottom right."
+        }
+    }
+
+    private var timingDetail: String {
+        let timing = model.preferences.insertionTiming
+        if timing == .onRelease { return "Insert the full text once you finish speaking." }
+        let interval = timing == .live ? "as you speak" : "every 3 words"
+        switch model.preferences.insertionMethod {
+        case .automatic: return "Insert \(interval) in supported fields and JetBrains terminals. Some terminals can only add words."
+        case .direct: return "Update the draft \(interval) in supported native fields with no text selected."
+        case .paste: return "Paste \(interval) in JetBrains terminals. Other apps wait until you finish."
+        case .typing: return "Typing waits until you finish. Choose Automatic to see a draft as you speak."
         }
     }
 
@@ -145,11 +157,14 @@ private struct SettingsView: View {
 
     private var modeDetail: String {
         switch model.preferences.mode {
-        case .raw: "Keep the words and punctuation from TinyASR."
-        case .clean: "Apply replacements and tidy spacing and simple numbers."
-        case .smart: model.smartReady
-            ? "Remove fillers and keep your final corrections. Check the result for mistakes."
-            : "Download the model below to use Smart. Clean runs until it’s ready."
+        case .raw: return "Keep the words and punctuation from TinyASR."
+        case .clean: return "Apply replacements and tidy spacing and simple numbers."
+        case .smart:
+            guard model.smartReady else { return "Download the model below to use Smart. Clean runs until it’s ready." }
+            if model.preferences.insertionTiming == .live && model.preferences.smartLayout == .automatic {
+                return "Smart revises words during pauses in supported fields and checks the full text when you finish."
+            }
+            return "Remove fillers and keep your final corrections. Check the result for mistakes."
         }
     }
 
@@ -172,6 +187,13 @@ private struct SettingsView: View {
                 ForEach(InsertionMethod.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.labelsHidden().frame(width: 168, alignment: .trailing)
         }
+        Separator()
+        row("Insertion timing", timingDetail) {
+            Picker("Insertion timing", selection: $model.preferences.insertionTiming) {
+                ForEach(InsertionTiming.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.labelsHidden().frame(width: 168, alignment: .trailing)
+        }
+        .help("In native fields, Esc removes an unchanged draft. In JetBrains terminals, each fragment uses the clipboard and already pasted text may remain after Esc.")
         heading("Smart").padding(.top, 14)
         SmartSettings(model: model.smartModel)
         if model.smartReady {

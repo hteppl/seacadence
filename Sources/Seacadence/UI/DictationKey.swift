@@ -109,6 +109,6 @@ struct DictationKey: View {
         if key.isCapsLock { return "Press again to finish. Caps Lock also changes capitalization." }
         if !key.isModifier { return "Hold for 0.3 seconds to start. A quick tap keeps its usual action." }
         if !model.hasPermissions { return "Allow both permissions below. Click the key to change it." }
-        return "Click the key to change it. Release to insert. Esc cancels."
+        return "Click the key to change it. Release to finish. Esc cancels."
     }
 }

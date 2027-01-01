@@ -13,6 +13,36 @@ extension Microphone: Recording {}
 enum RecognitionUpdate: Sendable {
     case level(Double)
     case recentWords(String)
+    case draft(String, language: Language? = nil, committed: String? = nil)
+}
+
+/// Prepare the two views of a streaming hypothesis on the speech queue.
+/// Most partials change only the tail, leaving the committed prefix intact.
+struct DraftFormatter {
+    let rules: Formatting?
+    private let timing: InsertionTiming
+    private var prefix = ""
+    private var formattedPrefix = ""
+
+    init(_ preferences: Preferences) {
+        timing = preferences.insertionTiming
+        rules = preferences.mode == .raw ? nil : Formatting(entries: preferences.entries)
+    }
+
+    private func render(_ text: String) -> String {
+        let draft = timing.draft(from: text)
+        return rules?.clean(draft) ?? draft
+    }
+
+    mutating func update(_ text: String, language: Language?, committed: String?) -> RecognitionUpdate {
+        guard let committed else { return .draft(render(text), language: language) }
+        if !committed.utf8.elementsEqual(prefix.utf8) {
+            prefix = committed
+            formattedPrefix = render(committed)
+        }
+        return .draft(text.utf8.elementsEqual(prefix.utf8) ? formattedPrefix : render(text),
+                      language: language, committed: formattedPrefix)
+    }
 }
 
 protocol Recognizing: Sendable {
@@ -30,6 +60,7 @@ final class SpeechWorker: Recognizing, @unchecked Sendable {
     private var models: SpeechModels?
     private var current: UUID?
     private var session: SpeechSession?
+    private var drafts: DraftFormatter?
     private var preferences = Preferences()
     private var report: (@MainActor @Sendable (RecognitionUpdate) -> Void)?
     private var completion: (@MainActor @Sendable (RecognitionResult?) -> Void)?
@@ -48,7 +79,9 @@ final class SpeechWorker: Recognizing, @unchecked Sendable {
         queue.async { [self] in
             current = id
             self.preferences = preferences
-            report = preferences.recordingOverlay == .hidden ? nil : update
+            let live = preferences.insertionTiming != .onRelease
+            drafts = live ? DraftFormatter(preferences) : nil
+            report = live || preferences.recordingOverlay != .hidden ? update : nil
             self.completion = completion
             frames = 0
             guard let models else { return complete(nil) }
@@ -56,7 +89,8 @@ final class SpeechWorker: Recognizing, @unchecked Sendable {
                 session = try SpeechSession(models: models, language: preferences.language,
                                             hints: preferences.hints, preferredLanguage: preferences.preferredLanguage,
                                             autoLanguages: preferences.autoLanguages,
-                                            previewWordLimit: preferences.recordingOverlay.wordLimit)
+                                            previewWordLimit: preferences.recordingOverlay.wordLimit, liveInput: live,
+                                            previewFirstWord: preferences.insertionTiming == .live)
             } catch { complete(nil) }
         }
     }
@@ -64,7 +98,7 @@ final class SpeechWorker: Recognizing, @unchecked Sendable {
     func push(_ audio: [Float], id: UUID) {
         queue.async { [self] in
             guard current == id, let session, !audio.isEmpty else { return }
-            if let report {
+            if let report, preferences.recordingOverlay != .hidden {
                 frames += audio.count
                 if frames >= 640 {
                     frames = 0
@@ -74,10 +108,22 @@ final class SpeechWorker: Recognizing, @unchecked Sendable {
                 }
             }
             let previous = session.transcript.recentWords
+            let frozen = session.transcript.final
+            let revision = session.transcript.liveRevision
             do { try session.push(audio) } catch { return complete(nil) }
             let words = session.transcript.recentWords
             if let report, words != previous {
                 DispatchQueue.main.async { report(.recentWords(words)) }
+            }
+            if let report, revision != session.transcript.liveRevision || frozen != session.transcript.final,
+               let update = drafts?.update(session.transcript.liveText, language: session.selectedLanguage,
+                                           committed: session.transcript.final) {
+                let draft = session.transcript.liveText
+                let first = !session.transcript.hasSpeech && !draft.isEmpty
+                DispatchQueue.main.async {
+                    if first { report(.recentWords(draft)) }
+                    report(update)
+                }
             }
         }
     }
@@ -87,7 +133,10 @@ final class SpeechWorker: Recognizing, @unchecked Sendable {
             guard current == id, let session else { return }
             do {
                 let text = try session.finish()
-                complete(preferences.formatted(text, language: session.selectedLanguage ?? preferences.preferredLanguage))
+                var result = preferences.formatted(text, language: session.selectedLanguage ?? preferences.preferredLanguage,
+                                                   using: drafts?.rules)
+                result.beforeParagraphs = session.transcript.beforeParagraphs
+                complete(result)
             } catch { complete(nil) }
         }
     }
@@ -107,6 +156,7 @@ final class SpeechWorker: Recognizing, @unchecked Sendable {
     private func reset() {
         current = nil
         session = nil
+        drafts = nil
         completion = nil
         report = nil
         preferences = Preferences()
@@ -129,6 +179,8 @@ final class Dictation: ObservableObject {
     @Published private(set) var handsFree = false
     @Published private(set) var lastOriginal: String?
     @Published private(set) var preview: String?
+    @Published private(set) var copyReason: String?
+    @Published private(set) var deferredInput = false
     var editingSelection: Bool { selection != nil }
     var editor: (any TextEditing)?
     var onCompletion: (RecognitionResult, TimeInterval, String?, Bool) -> Void = { _, _, _, _ in }
@@ -136,6 +188,9 @@ final class Dictation: ObservableObject {
     private var selection: String?
     private var allowHistory = false
     private var editingTask: Task<Void, Never>?
+    private var liveEdit: Task<String?, Never>?
+    private var liveRequest: EditRequest?
+    private var corrected: (source: String, text: String)?
     private var started = 0.0
     private var spokenDuration = 0.0
     private var application: String?
@@ -159,6 +214,8 @@ final class Dictation: ObservableObject {
                allowHistory: Bool = false) {
         guard !busy else { return }
         latestDelivery = nil
+        copyReason = nil
+        deferredInput = false
         var preferences = preferences
         target = insertion.capture()
         if editSelection {
@@ -170,16 +227,21 @@ final class Dictation: ObservableObject {
             selection = source
             preferences.mode = .raw
         }
-        self.preferences = preferences
         self.allowHistory = allowHistory
         let id = UUID()
         current = id
         handsFree = false
         self.application = application
-        insertion.watch(target) { [weak self] in
+        let live = !editSelection && preferences.insertionTiming != .onRelease
+        insertion.watch(target, liveMethod: live ? preferences.insertionMethod : nil) { [weak self] in
             guard let self, self.current == id else { return }
             self.target = nil
+            self.copyReason = "Input focus changed"
         }
+        deferredInput = live && !insertion.supportsDrafts
+        if target == nil { copyReason = "No active text field" }
+        if !insertion.supportsDrafts { preferences.insertionTiming = .onRelease }
+        self.preferences = preferences
         level = 0
         worker.begin(id, preferences: preferences) { [weak self] update in
             guard let self, self.current == id, self.phase == .listening else { return }
@@ -187,6 +249,9 @@ final class Dictation: ObservableObject {
             case .level(let value): self.level = value
             case .recentWords(let words):
                 if self.recordingOverlay.wordLimit > 0 { self.recentWords = words }
+            case .draft(let text, let language, let committed):
+                guard self.insertion.supportsDrafts else { return }
+                self.updateDraft(text, committed: committed, language: language ?? self.preferences.language, id: id)
             }
         } completion: { [weak self] text in
             self?.complete(id, text: text)
@@ -203,6 +268,60 @@ final class Dictation: ObservableObject {
         } catch { inputFailed(id) }
     }
 
+    private func updateDraft(_ clean: String, committed: String?, language: Language, id: UUID) {
+        let preview = keepingCorrection(in: clean)
+        if let terminal = insertion.terminalInput, let committed {
+            terminal.updatePartial(preview, committed: committed)
+        } else {
+            insertion.updateDraft(preview)
+        }
+
+        // Let ASR stream immediately. Ask Smart only about a settled phrase,
+        // never about every word, and discard stale work if speech resumes.
+        // A commit can advance the terminal without changing the model input.
+        if let liveRequest, liveRequest.language == language, liveRequest.text == clean { return }
+        liveEdit?.cancel()
+        liveRequest = nil
+        guard preferences.mode == .smart, preferences.insertionTiming == .live,
+              preferences.smartLayout == .automatic, language != .auto, let editor,
+              clean.utf8.count <= 2_000, clean.split(maxSplits: 2, whereSeparator: \.isWhitespace).count >= 3 else { return }
+        let request = editRequest(clean, language: language)
+        liveEdit = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(800)) } catch { return nil }
+            guard !Task.isCancelled, self?.current == id, self?.phase == .listening,
+                  self?.target != nil, self?.insertion.terminalInput?.canRevise != false else { return nil }
+            self?.liveRequest = request
+            guard let edited = try? await editor.edit(request), !Task.isCancelled,
+                  let self, current == id else { return nil }
+            if phase == .listening, target != nil,
+               insertion.terminalInput == nil ||
+                InsertionPlan.choose(for: edited, kind: .terminal, method: .paste) == .paste {
+                corrected = (clean, edited.trimmingCharacters(in: .whitespacesAndNewlines))
+                if let terminal = insertion.terminalInput {
+                    terminal.update(edited.trimmingCharacters(in: .whitespacesAndNewlines), smart: true)
+                } else {
+                    insertion.updateDraft(keepingCorrection(in: clean))
+                }
+            }
+            return edited
+        }
+    }
+
+    private func keepingCorrection(in draft: String) -> String {
+        guard let corrected, draft.hasPrefix(corrected.source) else {
+            corrected = nil
+            return draft
+        }
+        let rest = draft.dropFirst(corrected.source.count)
+        guard rest.isEmpty || rest.first?.isWhitespace == true else { return draft }
+        return corrected.text + rest
+    }
+
+    private func editRequest(_ text: String, language: Language) -> EditRequest {
+        EditRequest(text: text, language: language, selection: selection, layout: preferences.smartLayout,
+                    style: preferences.style, protectedTerms: preferences.entries.map(\.written))
+    }
+
     func enableHandsFree() {
         guard phase == .listening else { return }
         handsFree = true
@@ -211,6 +330,7 @@ final class Dictation: ObservableObject {
 
     func reinsert(_ preferences: Preferences = Preferences()) {
         guard !busy else { return }
+        copyReason = nil
         guard let lastText else {
             phase = .error("No dictation to insert")
             return
@@ -234,7 +354,15 @@ final class Dictation: ObservableObject {
 
     func frontApplicationChanged(to pid: pid_t) {
         // Returning to the original app must not revive an abandoned selection.
-        if target?.pid != pid { target = nil }
+        if target?.pid != pid {
+            if target != nil { copyReason = "Active app changed" }
+            target = nil
+            insertion.stopWatching()
+        }
+    }
+
+    func externalInput() {
+        insertion.terminalInput?.stop("Keyboard or mouse input")
     }
 
     func cancel() {
@@ -245,11 +373,16 @@ final class Dictation: ObservableObject {
             worker.cancel(id)
         }
         editingTask?.cancel()
+        insertion.updateDraft("")
         reset()
         phase = .idle
     }
 
     private func reset() {
+        liveEdit?.cancel()
+        liveEdit = nil
+        liveRequest = nil
+        corrected = nil
         insertion.stopWatching()
         current = nil
         editingTask = nil
@@ -269,12 +402,18 @@ final class Dictation: ObservableObject {
 
     private func complete(_ id: UUID, text result: RecognitionResult?) {
         guard current == id, phase == .listening || phase == .processing else { return }
-        guard let result, phase == .processing else {
+        guard var result, phase == .processing else {
             cancel()
             phase = .error("Recognition failed")
             return
         }
+        // Only undo paragraph breaks added by the recognizer. Dictionary,
+        // snippet and Smart output still pass the terminal's control checks.
+        if insertion.terminalInput != nil, let line = result.beforeParagraphs, !result.expanded {
+            result = preferences.formatted(line, language: result.language)
+        }
         guard !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            insertion.updateDraft("")
             reset()
             phase = .idle
             return
@@ -283,12 +422,19 @@ final class Dictation: ObservableObject {
             deliver(result.text, result: result)
             return
         }
-        let request = EditRequest(text: result.text, language: result.language, selection: selection,
-                                  layout: preferences.smartLayout, style: preferences.style,
-                                  protectedTerms: preferences.entries.map(\.written))
+        // Don't paste an extra interim transcript into a terminal just before
+        // Smart reorders it. Native fields can update the full range in one edit.
+        if !editingSelection && insertion.terminalInput == nil {
+            insertion.updateDraft(keepingCorrection(in: result.text))
+        }
+        let request = editRequest(result.text, language: result.language)
+        let existing = liveRequest?.text == request.text && liveRequest?.language == request.language ? liveEdit : nil
+        if existing == nil { liveEdit?.cancel() }
         phase = .editing
         editingTask = Task { [weak self, editor] in
-            let edited = try? await editor?.edit(request)
+            let edited: String?
+            if let existing { edited = await existing.value }
+            else { edited = try? await editor?.edit(request) }
             guard !Task.isCancelled, let self, self.current == id else { return }
             self.editingTask = nil
             if self.editingSelection {
@@ -306,12 +452,23 @@ final class Dictation: ObservableObject {
     }
 
     private func deliver(_ text: String, result: RecognitionResult, fallback: Bool = false) {
-        let destination = target
+        if let terminal = insertion.terminalInput, let id = current {
+            terminal.finish(text, smart: preferences.mode == .smart || result.expanded) { [weak self, weak terminal] inserted in
+                guard let self, self.current == id else { return }
+                if !inserted { self.copyReason = terminal?.issue ?? self.copyReason }
+                self.didDeliver(text, result: result, inserted: inserted, fallback: fallback)
+            }
+            return
+        }
+        let inserted = insert(text, into: target, method: preferences.insertionMethod)
+        didDeliver(text, result: result, inserted: inserted, fallback: fallback)
+    }
+
+    private func didDeliver(_ text: String, result: RecognitionResult, inserted: Bool, fallback: Bool) {
         lastOriginal = preferences.mode == .smart && text != result.raw ? result.raw : nil
         lastText = text
-        let method = preferences.insertionMethod
         reset()
-        if insert(text, into: destination, method: method) {
+        if inserted {
             phase = fallback ? .error("Smart failed · Original inserted") : .idle
         } else {
             phase = .needsCopy

@@ -8,7 +8,7 @@ final class TextInsertion {
         let pid: pid_t
         let window: AXUIElement
         let field: AXUIElement
-        let selection: NSRange?
+        var selection: NSRange?
         var bundleIdentifier: String? = nil
         var role: String? = nil
 
@@ -19,18 +19,35 @@ final class TextInsertion {
         }
     }
 
-    typealias FocusEvents = @MainActor (Target, @escaping @MainActor () -> Void) -> AnyObject?
+    enum Change { case focus, selection }
+    typealias FocusEvents = @MainActor (Target, @escaping @MainActor (Change) -> Void) -> AnyObject?
 
     @MainActor
     private final class Watch {
+        let original: Target
+        var draft: String?
+        var terminal: TerminalInput?
+        var writing = false
+        var hasWritten = false
         var source: AnyObject?
         var invalidated: (@MainActor () -> Void)?
+        var active: Bool { invalidated != nil }
+
+        init(_ target: Target) { original = target }
+
+        var expected: Target {
+            var target = original
+            if let draft { target.selection?.location += draft.utf16.count }
+            return target
+        }
 
         func changed() {
             let notify = invalidated
             invalidated = nil
+            draft = nil
             source = nil
             notify?()
+            terminal?.stop()
         }
     }
 
@@ -40,7 +57,9 @@ final class TextInsertion {
     private var currentWatch: Watch?
     private let readSelection: @MainActor (AXUIElement) -> String?
     private let writeSelection: @MainActor (AXUIElement, String) -> AXError
+    private let rangeAccess: TextRangeAccess
     private let sendPaste: @MainActor (pid_t) -> Bool
+    private let sendBackspace: @MainActor (pid_t) -> Bool
     private let sendTyping: @MainActor (String, pid_t) -> Bool
     private var pendingRestore: (change: Int, items: [NSPasteboardItem], provider: PasteProvider)?
 
@@ -51,7 +70,9 @@ final class TextInsertion {
         sendPaste: @escaping @MainActor (pid_t) -> Bool = TextInsertion.postPaste,
         readSelection: @escaping @MainActor (AXUIElement) -> String? = TextInsertion.getSelection,
         focusEvents: FocusEvents? = nil,
-        sendTyping: @escaping @MainActor (String, pid_t) -> Bool = UnicodeInput.post
+        sendTyping: @escaping @MainActor (String, pid_t) -> Bool = UnicodeInput.post,
+        rangeAccess: TextRangeAccess = .system,
+        sendBackspace: @escaping @MainActor (pid_t) -> Bool = TextInsertion.postBackspace
     ) {
         self.pasteboard = pasteboard
         if let focusedTarget {
@@ -63,7 +84,9 @@ final class TextInsertion {
         self.focusEvents = focusEvents ?? (focusedTarget == nil ? AXFocusEvents.init : nil)
         self.readSelection = readSelection
         self.writeSelection = writeSelection
+        self.rangeAccess = rangeAccess
         self.sendPaste = sendPaste
+        self.sendBackspace = sendBackspace
         self.sendTyping = sendTyping
     }
 
@@ -77,24 +100,125 @@ final class TextInsertion {
         focusedTarget(target.traits) == target
     }
 
-    func watch(_ target: Target?, invalidated: @escaping @MainActor () -> Void) {
+    var terminalInput: TerminalInput? { currentWatch?.terminal }
+    var supportsDrafts: Bool { currentWatch?.draft != nil || terminalInput != nil }
+
+    func watch(_ target: Target?, liveMethod: InsertionMethod? = nil, invalidated: @escaping @MainActor () -> Void) {
         stopWatching()
-        guard let target, let focusEvents else { return }
-        let watch = Watch()
+        guard let target, focusEvents != nil || liveMethod != nil else { return }
+        let watch = Watch(target)
         currentWatch = watch
         watch.invalidated = invalidated
-        watch.source = focusEvents(target) { [weak watch] in watch?.changed() }
+        watch.source = focusEvents?(target) { [weak self, weak watch] change in
+            guard let self, let watch else { return }
+            if change == .selection, let terminal = watch.terminal {
+                terminal.selectionChanged()
+                return
+            }
+            // AX may deliver our range and caret notifications together, after
+            // the write. A field/window change always invalidates the session.
+            if change == .selection, watch.draft != nil,
+               watch.writing || (watch.hasWritten && self.stillFocused(watch.expected)) { return }
+            watch.changed()
+        }
+        if liveMethod == .automatic || liveMethod == .paste,
+           target.kind == .terminal, EditorKind.isJetBrains(target.bundleIdentifier),
+           (target.selection?.length ?? 0) == 0, watch.active {
+            watch.terminal = TerminalInput(target: target, focus: { [weak self] in
+                self?.focusedTarget(target.traits)
+            }, read: rangeAccess.read, paste: { [weak self] text, field, consumed in
+                self?.paste(text, into: field, onUnread: nil, consumed: consumed) == true
+            }, erase: sendBackspace)
+        } else if liveMethod == .automatic || liveMethod == .direct,
+           target.kind == .native, target.role == kAXTextFieldRole || target.role == kAXTextAreaRole,
+           let caret = target.selection, caret.length == 0, (0..<NSNotFound).contains(caret.location),
+           let source = watch.source, (source as? AXFocusEvents)?.observesFocus != false,
+           watch.active, rangeAccess.canEdit(target.field), rangeAccess.read(target.field, caret) == "" {
+            watch.draft = ""
+        }
         // Catch a change between initial capture and registration.
-        if !stillFocused(target) { watch.changed() }
+        if let terminal = watch.terminal {
+            terminal.selectionChanged()
+        } else if !stillFocused(target) {
+            watch.changed()
+        }
     }
 
     func stopWatching() {
-        currentWatch?.invalidated = nil
-        currentWatch?.source = nil
+        let watch = currentWatch
         currentWatch = nil
+        watch?.invalidated = nil
+        watch?.source = nil
+        watch?.terminal?.stop()
     }
 
-    // Only the explicit edit command needs the selected text. AX ranges use UTF-16.
+    func updateDraft(_ text: String) {
+        if let terminalInput { return terminalInput.update(text) }
+        guard let watch = currentWatch, let previous = watch.draft,
+              !previous.utf8.elementsEqual(text.utf8) else { return }
+        if !text.isEmpty {
+            guard case .direct = InsertionPlan.choose(for: text, kind: .native, method: .direct) else { return }
+        }
+        if !revise(watch, from: previous, to: text) { watch.changed() }
+    }
+
+    private func revise(_ watch: Watch, from previous: String, to text: String) -> Bool {
+        let expected = watch.expected
+        let field = expected.field
+        guard let start = watch.original.selection?.location, text.utf16.count < NSNotFound - start,
+              stillFocused(expected) else { return false }
+        func matches(_ draft: String) -> Bool {
+            let range = NSRange(location: start, length: draft.utf16.count)
+            return rangeAccess.read(field, range)?.utf8.elementsEqual(draft.utf8) == true
+        }
+        guard previous.isEmpty || matches(previous) else { return false }
+        if previous.utf8.elementsEqual(text.utf8) { return watch.active && stillFocused(expected) }
+        let change = DraftChange(start: start, from: previous, to: text)
+
+        watch.writing = true
+        var destination = expected
+        var selectedSuffix = false
+        defer {
+            // If the editor refused a replacement, avoid leaving our temporary
+            // selection highlighted. Never move a cursor the user has moved.
+            if selectedSuffix, watch.active, let caret = expected.selection,
+               stillFocused(destination), matches(previous), stillFocused(destination) {
+                _ = rangeAccess.select(field, caret)
+            }
+            watch.writing = false
+        }
+        if change.range.length > 0 {
+            destination.selection = change.range
+            guard watch.active, stillFocused(expected),
+                  rangeAccess.select(field, change.range) == .success else { return false }
+            selectedSuffix = true
+            guard stillFocused(destination),
+                  let selected = readSelection(field),
+                  selected.utf16.elementsEqual(previous.utf16.suffix(change.range.length))
+            else { return false }
+        }
+        guard watch.active, stillFocused(destination) else { return false }
+        let status = writeSelection(field, change.replacement)
+        if status == .cannotComplete {
+            // A timed-out write may still be pending. Leave its range alone.
+            selectedSuffix = false
+            return false
+        }
+        if previous.isEmpty && (status == .attributeUnsupported || status == .notImplemented) {
+            // Nothing was written. Fall back to the normal finish-only path.
+            watch.draft = nil
+            return true
+        }
+        guard status == .success, watch.active else { return false }
+        watch.hasWritten = true
+        watch.draft = text
+        guard stillFocused(watch.expected), matches(text), watch.active else { return false }
+        selectedSuffix = false
+        return true
+    }
+
+    // Voice edits need the user's original selection. Live input only reads
+    // back Seacadence's own text and never starts with a selection.
     func selectedText(in target: Target?) -> String? {
         guard let target, let range = target.selection,
               range.location >= 0, range.location != NSNotFound, (1...4_000).contains(range.length),
@@ -111,6 +235,12 @@ final class TextInsertion {
 
     func insert(_ text: String, into target: Target?, method: InsertionMethod = .automatic,
                 onUnread: (@MainActor () -> Void)? = nil) -> Bool {
+        if let watch = currentWatch, let draft = watch.draft, !draft.isEmpty {
+            // Once text is in the field a second insertion would duplicate it.
+            guard target == watch.original,
+                  case .direct = InsertionPlan.choose(for: text, kind: .native, method: method) else { return false }
+            return revise(watch, from: draft, to: text)
+        }
         guard let target, stillFocused(target) else { return false }
         switch InsertionPlan.choose(for: text, kind: target.kind, method: method) {
         case .copy: return false
@@ -144,20 +274,30 @@ final class TextInsertion {
     }
 
     private static func postPaste(to pid: pid_t) -> Bool {
-        let key = CGKeyCode(kVK_ANSI_V)
+        postKey(CGKeyCode(kVK_ANSI_V), flags: .maskCommand, to: pid)
+    }
+
+    private static func postBackspace(to pid: pid_t) -> Bool {
+        postKey(CGKeyCode(kVK_Delete), flags: [], to: pid)
+    }
+
+    private static func postKey(_ key: CGKeyCode, flags: CGEventFlags, to pid: pid_t) -> Bool {
         guard CGPreflightPostEventAccess(),
               let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false)
         else { return false }
-        down.flags = .maskCommand
-        up.flags = .maskCommand
+        for event in [down, up] {
+            event.flags = flags
+            event.setIntegerValueField(.eventSourceUserData, value: HotKey.insertionMarker)
+        }
         down.postToPid(pid)
         up.postToPid(pid)
         return true
     }
 
-    private func paste(_ text: String, into target: Target, onUnread: (@MainActor () -> Void)?) -> Bool {
+    private func paste(_ text: String, into target: Target, onUnread: (@MainActor () -> Void)?,
+                       consumed: (@MainActor @Sendable (Bool) -> Void)? = nil) -> Bool {
         let initialChange = pasteboard.changeCount
         guard pendingRestore?.change != initialChange,
               let items = snapshot(), stillFocused(target),
@@ -166,6 +306,20 @@ final class TextInsertion {
         let temporary = NSPasteboardItem()
         let earliestRestore = DispatchTime.now() + .milliseconds(500)
         let provider = PasteProvider(text) { [weak self] id in
+            if let consumed {
+                // A stream needs to release the clipboard before its next
+                // fragment. Coalesce newer hypotheses until this one is read.
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) { [weak self] in
+                    guard let self, let pending = self.pendingRestore, pending.provider.id == id else {
+                        consumed(false)
+                        return
+                    }
+                    let unchanged = self.pasteboard.changeCount == pending.change
+                    self.restoreIfCurrent(id)
+                    consumed(unchanged)
+                }
+                return
+            }
             // A pasteboard reader asked for text. It may have been a clipboard
             // manager. Keep a short grace period for the destination to read too.
             let deadline = max(earliestRestore, .now() + .milliseconds(180))
@@ -188,8 +342,12 @@ final class TextInsertion {
         // Bound clipboard exposure even if the app ignores the paste entirely.
         let id = provider.id
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1500)) { [self] in
-            guard let provider = pendingRestore?.provider, provider.id == id else { return }
+            guard let provider = pendingRestore?.provider, provider.id == id else {
+                consumed?(false)
+                return
+            }
             restoreClipboardIfNeeded()
+            consumed?(false)
             if !provider.wasRead { onUnread?() }
         }
         return true
@@ -361,21 +519,24 @@ extension TextInsertion {
 private final class AXFocusEvents {
     private static let live = NSHashTable<AXFocusEvents>.weakObjects()
     private let observer: AXObserver
-    private let changed: @MainActor () -> Void
+    private let changed: @MainActor (TextInsertion.Change) -> Void
+    private(set) var observesFocus = true
 
-    init?(_ target: TextInsertion.Target, changed: @escaping @MainActor () -> Void) {
+    init?(_ target: TextInsertion.Target, changed: @escaping @MainActor (TextInsertion.Change) -> Void) {
         var owner: pid_t = 0
         guard target.pid > 0, target.pid != getpid(),
               AXUIElementGetPid(target.field, &owner) == .success, owner == target.pid else { return nil }
         var result: AXObserver?
-        let status = AXObserverCreate(target.pid, { observer, _, _, _ in
+        let status = AXObserverCreate(target.pid, { observer, _, notification, _ in
             let id = ObjectIdentifier(observer)
+            let selection = notification as String == kAXSelectedTextChangedNotification
             MainActor.assumeIsolated {
-                AXFocusEvents.live.allObjects.first { ObjectIdentifier($0.observer) == id }?.changed()
+                AXFocusEvents.live.allObjects.first { ObjectIdentifier($0.observer) == id }?
+                    .changed(selection ? .selection : .focus)
             }
         }, &result)
         guard status == .success, let observer = result else {
-            changed()
+            changed(.focus)
             return nil
         }
         self.observer = observer
@@ -395,9 +556,10 @@ private final class AXFocusEvents {
                 subscribed = true
             case .notificationUnsupported, .notImplemented:
                 // Some editors support only a subset. Keep the final focus check for all of them.
+                if notification != kAXSelectedTextChangedNotification { observesFocus = false }
                 continue
             default:
-                changed()
+                changed(.focus)
                 return nil
             }
         }

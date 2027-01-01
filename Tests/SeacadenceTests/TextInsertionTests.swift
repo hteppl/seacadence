@@ -317,10 +317,10 @@ struct TextInsertionTests {
 
     @MainActor
     private final class Events {
-        var callbacks: [@MainActor () -> Void] = []
+        var callbacks: [@MainActor (TextInsertion.Change) -> Void] = []
         weak var subscription: NSObject?
 
-        func observe(_ target: TextInsertion.Target, changed: @escaping @MainActor () -> Void) -> AnyObject? {
+        func observe(_ target: TextInsertion.Target, changed: @escaping @MainActor (TextInsertion.Change) -> Void) -> AnyObject? {
             callbacks.append(changed)
             let token = NSObject()
             subscription = token
@@ -339,8 +339,8 @@ struct TextInsertionTests {
         try #require(events.subscription != nil)
         let changed = try #require(events.callbacks.first)
         // The editor already reports the original field again when AX delivers these events.
-        changed()
-        changed()
+        changed(.focus)
+        changed(.selection)
         #expect(count == 1)
         #expect(events.subscription == nil)
     }
@@ -355,12 +355,12 @@ struct TextInsertionTests {
         insertion.watch(editor) { count += 1 }
         insertion.watch(editor) { count += 1 }
         try #require(events.callbacks.count == 2)
-        events.callbacks[0]()
+        events.callbacks[0](.focus)
         #expect(count == 0)
         #expect(events.subscription != nil)
         insertion.stopWatching()
         insertion.stopWatching()
-        events.callbacks[1]()
+        events.callbacks[1](.selection)
         #expect(count == 0)
         #expect(events.subscription == nil)
         insertion.watch(nil) { count += 1 }
@@ -397,7 +397,7 @@ struct TextInsertionTests {
             }
         }
         let stale = try #require(events.callbacks.first)
-        stale()
+        stale(.focus)
         #expect(owner == nil)
         #expect(context == nil)
         #expect(events.subscription == nil)

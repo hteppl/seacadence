@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         popover.behavior = .transient
         popover.delegate = self
         model.openWindow = { [weak self] section in self?.openWindow(section) }
+        model.mouseOverRecording = { [weak self] in self?.overlay.containsMouse() ?? false }
         model.dictation.phaseChanged = { [weak self] _ in self?.updateStatus() }
         model.launch()
         updateStatus()

@@ -19,13 +19,33 @@ struct WindowTests {
         }
     }
 
-    @Test func recordingPanelCannotTakeFocus() {
+    @Test func recordingPanelCannotTakeFocus() throws {
         _ = NSApplication.shared
-        let panel = Overlay().makePanel(Dictation(worker: SpeechWorker()))
+        let overlay = Overlay()
+        let panel = overlay.makePanel(Dictation(worker: SpeechWorker()))
+        let content = try #require(panel.contentView)
         #expect(panel.styleMask.contains(.nonactivatingPanel))
         #expect(!panel.canBecomeKey)
         #expect(!panel.canBecomeMain)
         #expect(!panel.hidesOnDeactivate)
+        #expect(panel.becomesKeyOnlyIfNeeded)
+        #expect(!content.needsPanelToBecomeKey)
+        #expect(content.acceptsFirstMouse(for: nil))
+        #expect(!content.mouseDownCanMoveWindow)
+        Overlay.configure(panel, for: .listening)
+        panel.setContentSize(CGSize(width: 164, height: 46))
+        let center = CGPoint(x: content.frame.midX, y: content.frame.midY)
+        #expect(content.hitTest(center) === content)
+        #expect(!panel.ignoresMouseEvents)
+        #expect(!overlay.containsMouse())
+        for phase in [Dictation.Phase.processing, .editing] {
+            Overlay.configure(panel, for: phase)
+            #expect(panel.ignoresMouseEvents)
+        }
+        for phase in [Dictation.Phase.needsCopy, .review, .error("Try again")] {
+            Overlay.configure(panel, for: phase)
+            #expect(!panel.ignoresMouseEvents)
+        }
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SEACADENCE_PREVIEWS"] != nil))
@@ -44,10 +64,10 @@ struct WindowTests {
             .init(spoken: "гит хаб", written: "GitHub"),
             .init(spoken: "", written: "pull request"),
             .init(spoken: "икс код", written: "Xcode"),
-        ]), activity: activity)
+        ], insertionTiming: .live), activity: activity)
         let root = WindowView(model: model)
         let size = CGSize(width: 660, height: 640)
-        try draw(root, size: CGSize(width: 660, height: 922), path: output + "/settings.png")
+        try draw(root, size: CGSize(width: 660, height: 1000), path: output + "/settings.png")
         let control = try #require(Shortcut(key: Int64(kVK_RightControl)))
         let other = AppModel(preferences: Preferences(shortcut: control), activity: activity)
         let key = DictationKey(model: other)
@@ -70,6 +90,12 @@ struct WindowTests {
         try draw(root, size: size, path: output + "/overview.png")
         model.section = .history
         try draw(root, size: size, path: output + "/history.png")
+        let export = try #require(activity.historyExport())
+        let preview = HistoryExportView(store: activity, export: export, content: try export.content(for: .text)) {}
+            .background(Theme.paper)
+        // Available content area below the section picker and above the footer.
+        try draw(preview, size: CGSize(width: 660, height: 536), path: output + "/history-export.png")
+        try draw(preview, size: CGSize(width: 600, height: 396), path: output + "/history-export-dark.png", dark: true)
         let panel = PanelView(model: model, dictation: model.dictation)
         try draw(panel, size: NSHostingView(rootView: panel).fittingSize, path: output + "/panel.png")
     }

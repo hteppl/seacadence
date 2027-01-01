@@ -1,6 +1,6 @@
 import Foundation
 
-var version: String { "0.3.0" }
+var version: String { "0.4.0" }
 switch CommandLine.arguments.dropFirst().first {
 case "--version": print(version)
 case "--transcribe":

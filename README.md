@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="Sources/Seacadence/main.swift"><img src="https://img.shields.io/badge/version-v0.3.0-0068d9" alt="Source version v0.3.0"></a>
+  <a href="Sources/Seacadence/main.swift"><img src="https://img.shields.io/badge/version-v0.4.0-0068d9" alt="Source version v0.4.0"></a>
   <a href="https://github.com/hteppl/seacadence/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/hteppl/seacadence/build.yml?label=build&event=push" alt="Build status"></a>
   <img src="https://img.shields.io/badge/macOS-13%2B-1d1d1f?logo=apple&logoColor=white" alt="macOS 13 or later">
   <img src="https://img.shields.io/badge/Apple%20silicon-1d1d1f" alt="Tested on Apple silicon">
@@ -34,7 +34,7 @@
 
 <p align="center"><sub>The screenshots show example data.</sub></p>
 
-Click where you want to type. Hold **Fn**, wait for the blue wave and speak. When you release the key, Seacadence inserts the finished text at the cursor. If you selected a sentence first, your words replace it.
+Click where you want to type. Hold **Fn**, wait for the blue wave and speak. By default, Seacadence inserts the finished text at the cursor when you release the key. If you selected a sentence first, your words replace it.
 
 ## What it does
 
@@ -50,11 +50,31 @@ Click where you want to type. Hold **Fn**, wait for the blue wave and speak. Whe
 - Shows how many words you dictated and how much typing time you saved. The estimate assumes 40 typed words per minute.
 - Stays in the menu bar when you close the window. Click the waveform to copy your last dictation, open settings or **Quit**.
 
+## Insertion timing
+
+In **Settings → Insertion timing**, choose when text appears in the field.
+
+- **When finished** inserts the full text once. This is the default.
+- **Live** updates a draft as you speak.
+- **Every 3 words** updates the draft in groups of three words.
+
+To move the **Recording overlay**, drag it while holding your dictation key or speaking hands-free. Drag the bottom-right corner to resize it. Seacadence remembers the position and size.
+
+With **Automatic** or **Direct** insertion in supported native fields, start with no text selected. Seacadence can revise earlier words and apply formatting when you finish. Press **Esc** to remove an unchanged draft. The receiving app may keep a copy in its undo history or autosave.
+
+In **PyCharm and other JetBrains terminals**, choose **Automatic** or **Paste**. Click the prompt before holding **Fn**. Each fragment briefly uses the clipboard. The first word may appear in the overlay before it reaches the prompt. Seacadence waits for recognition to confirm the word, then checks the text next to the cursor before making corrections. On a wrapped prompt it can only revise the last visible line.
+
+If the terminal hides its text, Seacadence can still append words as they become stable. **Review earlier words** means the ending was sent but an earlier correction couldn’t be applied. **Copy** gives you the complete final text. **Esc** stops further input and text already pasted may remain. Seacadence never sends Return.
+
+With **Smart + Live** and the **Automatic** layout, words appear as you speak. After a pause, the local editor can revise a phrase in place if the field supports corrections. When you finish, Smart checks the complete dictation. List and email formatting run only when you finish.
+
+If you edit the draft, move the cursor or switch fields, insertion can stop. Choose **Copy** to get the corrected text if the draft could not be updated. Other unsupported editors wait until you finish. **Auto** language detection needs a little more speech before the first words appear.
+
 ## Keyboard shortcuts
 
 | Action | Default shortcut |
 |---|---|
-| Dictate at the cursor or replace selected text | Hold **Fn** and release to insert |
+| Dictate at the cursor or replace selected text | Hold **Fn** and release to finish |
 | Dictate hands-free | Double-tap **Fn**, then tap once to finish |
 | Cancel a recording, edit or preview | **Esc** |
 | Insert the last dictation in the current field | **⌃⌘V** |
@@ -68,6 +88,7 @@ To edit a sentence, download the model in **Settings → Smart** and enable **Vo
 
 - Speech recognition and text editing run on your Mac. Audio stays in memory. The app contacts Hugging Face only when you choose to download a model.
 - **History is off by default.** Seacadence keeps the last dictation in memory and saves daily totals. If you turn on [History](.github/assets/history.webp), it saves text, language, time and app name locally for seven days by default. Turning it off deletes the saved entries.
+- **History → Export all** previews every saved dictation, including entries hidden by search. Choose plain text or JSON to save the text, timestamp in UTC, language, app name when available and entry ID. Anyone with the file can read it. Save it in a private folder and review it before sharing. Clearing History leaves exported files in place.
 - If the field changes, is protected or refuses the text, Seacadence offers **Copy**. Before replacing a selection after a voice edit, it checks that the original field, range and text still match.
 - **Automatic** insertion uses Accessibility in native fields and pastes in many web and desktop editors. Other apps can read the clipboard during a paste. Seacadence restores its previous contents only if nothing else changed them.
 - In detected terminals and some IDE editors, Seacadence offers **Copy** for text with line breaks or tabs. This avoids submitting a command by accident.
@@ -75,7 +96,7 @@ To edit a sentence, download the model in **Settings → Smart** and enable **Vo
 
 ## Install
 
-Seacadence v0.3.0 targets macOS 13 or later. It has been tested on an Apple M4 running macOS 26.3.1. Intel Macs and macOS 13 still need testing.
+Seacadence v0.4.0 targets macOS 13 or later. It has been tested on an Apple M4 running macOS 26.3.1. Intel Macs and macOS 13 still need testing.
 
 1. Choose the DMG for your Mac in [Releases](https://github.com/hteppl/seacadence/releases) or [build from source](#build-from-source). Use `arm64` for Apple silicon and `x86_64` for Intel.
 2. Open the DMG and drag Seacadence to Applications. If you built it yourself, drag `dist/Seacadence.app` there instead.
@@ -106,21 +127,25 @@ You need the Xcode command line tools with Swift 6 and the macOS SDK, Git, CMake
 ```bash
 ./packaging/build.sh --app-only    # dist/Seacadence.app
 ./packaging/test.sh                # run the test suite
-./scripts/smoke.sh                 # test dictation with the macOS Milena voice
+./scripts/smoke.sh                 # test speech, local editors and clipboard timing
 ```
 
 The first build downloads the pinned engine sources and base models. The build script checks the model files, builds the local editor and signs the app ad hoc. The optional Smart model is a separate download in Settings.
+
+The smoke test uses the macOS Milena voice, offscreen AppKit and WebKit editors, a private pasteboard shared by two processes and a pseudoterminal with no shell attached. It leaves the microphone and system clipboard alone. Set `SEACADENCE_SMART_MODEL` to the path of a local Qwen GGUF to include Smart.
+
+To check language packs separately, run `SEACADENCE_DOWNLOAD_TESTS=1 ./packaging/test.sh --filter downloadRecognizeAndRemove`. This downloads about 96 MB to a temporary directory.
 
 Omit `--app-only` to also create a DMG. To sign with a Developer ID, set `SIGN_IDENTITY` before building. The script does not notarize or publish the app.
 
 ## Publish a release
 
 1. Set `version` in [main.swift](Sources/Seacadence/main.swift) to the numeric version and commit the change.
-2. Tag the release commit with the same version prefixed by `v` and push the tag. For example, for version `0.3.0`, run
+2. Tag the release commit with the same version prefixed by `v` and push the tag. For example, for version `0.4.0`, run
 
 ```bash
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 The [release workflow](.github/workflows/release.yml) checks the tag, runs tests and builds a DMG on each architecture. It publishes both DMGs together under the tag name only after both builds pass. Rerunning the workflow replaces the matching DMGs on an existing release and keeps its notes.

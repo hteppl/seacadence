@@ -4,7 +4,7 @@ import os
 @testable import Seacadence
 
 @MainActor
-private final class FakeRecording: Recording {
+final class FakeRecording: Recording {
     enum Failure: Error { case unavailable }
 
     var failsOnStart = false
@@ -30,7 +30,7 @@ private final class FakeRecording: Recording {
     func cancel() { cancellations += 1 }
 }
 
-private final class FakeRecognizer: Recognizing {
+final class FakeRecognizer: Recognizing {
     struct Session: Sendable {
         let id: UUID
         let preferences: Preferences
@@ -49,7 +49,14 @@ private final class FakeRecognizer: Recognizing {
     func begin(_ id: UUID, preferences: Preferences, update: @escaping @MainActor @Sendable (RecognitionUpdate) -> Void,
                completion: @escaping @MainActor @Sendable (RecognitionResult?) -> Void) {
         state.withLock {
-            $0.session = Session(id: id, preferences: preferences, update: update, complete: { text in
+            $0.session = Session(id: id, preferences: preferences, update: { event in
+                if case .draft(let text, let language, let committed) = event {
+                    var formatter = DraftFormatter(preferences)
+                    update(formatter.update(text, language: language, committed: committed))
+                } else {
+                    update(event)
+                }
+            }, complete: { text in
                 completion(text.map { preferences.formatted($0, language: preferences.language) })
             })
             $0.events.append(.begin(id))

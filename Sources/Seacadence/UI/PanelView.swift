@@ -27,7 +27,7 @@ struct PanelView: View {
                         Text(model.status).fontWeight(.medium)
                     }
                     Text(model.ready ? (model.preferences.shortcut.isCapsLock
-                         ? "Press again to finish. Esc cancels." : "Release to insert. Esc cancels.")
+                         ? "Press again to finish. Esc cancels." : "Release to finish. Esc cancels.")
                          : "Open settings to check access.")
                         .font(.system(size: 12)).foregroundColor(Theme.soft)
                 }
