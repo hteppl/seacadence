@@ -29,6 +29,47 @@ struct SmartEditorTests {
         }
     }
 
+    private func testEditor(in directory: URL, script: String) throws -> SmartEditor {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let helper = directory.appending(path: "helper")
+        let weights = directory.appending(path: "fixture")
+        try Data().write(to: weights)
+        try Data(("#!/bin/sh\n" + script).utf8).write(to: helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        return SmartEditor(helper: helper, weights: weights)
+    }
+
+    @Test func cancellationStopsAnUnresponsiveHelper() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let editor = try testEditor(in: directory, script: """
+            trap '' TERM
+            : > "$1.ready"
+            exec /bin/sleep 8
+            """)
+        let task = Task { try await editor.edit(EditRequest(text: "Fixture", language: .en)) }
+        defer { task.cancel() }
+        let marker = editor.weights.path + ".ready"
+        let deadline = ContinuousClock.now + .seconds(4)
+        while !FileManager.default.fileExists(atPath: marker), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(FileManager.default.fileExists(atPath: marker))
+        let start = ContinuousClock.now
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(ContinuousClock.now - start < .seconds(4))
+    }
+
+    @Test func oversizedHelperOutputIsRejected() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let editor = try testEditor(in: directory, script: "printf '%024001d' 0")
+        await #expect(throws: EditorError.limit) {
+            try await editor.edit(EditRequest(text: "Fixture", language: .en, selection: "Selection"))
+        }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SEACADENCE_SMART_MODEL"] != nil))
     func localInference() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["SEACADENCE_SMART_MODEL"])

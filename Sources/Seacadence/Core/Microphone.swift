@@ -114,6 +114,9 @@ final class MicrophoneStream: @unchecked Sendable {
               let output = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 2_048)
         else { throw MicrophoneError.conversion }
         converter.downmix = true
+        // At large downsampling ratios the default filter attenuates even
+        // speech-band frequencies (about 25% at 192 kHz → 16 kHz).
+        if format.sampleRate > 48_000 { converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue }
         self.converter = converter
         self.output = output
         self.onSamples = onSamples

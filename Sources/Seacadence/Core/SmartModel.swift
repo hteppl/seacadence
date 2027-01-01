@@ -103,7 +103,7 @@ final class SmartModel: ObservableObject {
 }
 
 actor SmartModelStore {
-    enum Failure: Error { case download, integrity }
+    typealias Failure = ModelDownload.Failure
 
     struct Artifact: Sendable {
         let source: URL
@@ -163,17 +163,8 @@ actor SmartModelStore {
         }
         let staging = directory.appending(path: ".\(UUID().uuidString).partial")
         defer { try? manager.removeItem(at: staging) }
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-        let active = OSAllocatedUnfairLock(initialState: URLSessionDownloadTask?.none)
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-                let task = session.downloadTask(with: artifact.source)
-                task.delegate = Transfer(file: staging, size: artifact.bytes, progress: progress, done: done)
-                active.withLock { $0 = task }
-                if Task.isCancelled { task.cancel() } else { task.resume() }
-            }
-        } onCancel: { active.withLock { $0 }?.cancel() }
+        try await ModelDownload.fetch(artifact.source, to: staging, size: artifact.bytes,
+                                      configuration: configuration, progress: progress)
 
         progress(1)
         try validate(staging)
@@ -199,15 +190,36 @@ actor SmartModelStore {
     }
 }
 
+// Both kinds of model have pinned sizes. Reject oversized responses during
+// transfer rather than letting an unexpected response fill the disk.
 // URLSession delivers these callbacks in order on its serial delegate queue.
-private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    enum Failure: Error { case download, integrity }
+
+    static func fetch(_ source: URL, to staging: URL, size: Int64,
+                      configuration: URLSessionConfiguration = .ephemeral,
+                      progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws {
+        try Task.checkCancellation()
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let active = OSAllocatedUnfairLock(initialState: URLSessionDownloadTask?.none)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+                let task = session.downloadTask(with: source)
+                task.delegate = ModelDownload(file: staging, size: size, progress: progress, done: done)
+                active.withLock { $0 = task }
+                if Task.isCancelled { task.cancel() } else { task.resume() }
+            }
+        } onCancel: { active.withLock { $0 }?.cancel() }
+    }
+
     private let file: URL
     private let size: Int64
     private let progress: @Sendable (Double) -> Void
     private let done: CheckedContinuation<Void, Error>
     private var failure: Error?
 
-    init(file: URL, size: Int64, progress: @escaping @Sendable (Double) -> Void, done: CheckedContinuation<Void, Error>) {
+    private init(file: URL, size: Int64, progress: @escaping @Sendable (Double) -> Void, done: CheckedContinuation<Void, Error>) {
         self.file = file
         self.size = size
         self.progress = progress
@@ -217,9 +229,9 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData count: Int64, totalBytesWritten total: Int64, totalBytesExpectedToWrite expected: Int64) {
         if (downloadTask.response as? HTTPURLResponse)?.statusCode != 200 {
-            failure = SmartModelStore.Failure.download
+            failure = Failure.download
         } else if total > size || (expected > 0 && expected != size) {
-            failure = SmartModelStore.Failure.integrity
+            failure = Failure.integrity
         }
         if failure != nil {
             downloadTask.cancel()
@@ -229,11 +241,16 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        guard failure == nil else { return }
         guard (downloadTask.response as? HTTPURLResponse)?.statusCode == 200 else {
-            failure = SmartModelStore.Failure.download
+            failure = Failure.download
             return
         }
-        do { try FileManager.default.moveItem(at: location, to: file) }
+        do {
+            let metadata = try FileManager.default.attributesOfItem(atPath: location.path)
+            guard metadata[.size] as? Int64 == size else { throw Failure.integrity }
+            try FileManager.default.moveItem(at: location, to: file)
+        }
         catch { failure = error }
     }
 

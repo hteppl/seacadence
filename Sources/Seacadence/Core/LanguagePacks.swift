@@ -77,7 +77,7 @@ enum LanguagePack: String, CaseIterable, Sendable {
 /// Only a user-initiated download can use the network. The speech worker reads
 /// complete, verified files and never waits on the download actor.
 actor LanguagePacks {
-    enum Failure: Error { case download, integrity }
+    typealias Failure = ModelDownload.Failure
 
     static let shared = LanguagePacks(directory: URL.applicationSupportDirectory
         .appending(path: "Seacadence/Models", directoryHint: .isDirectory))
@@ -91,23 +91,29 @@ actor LanguagePacks {
     }
 
     nonisolated func verified(_ pack: LanguagePack) -> Bool {
-        guard let data = try? Data(contentsOf: file(pack), options: .mappedIfSafe) else { return false }
+        let url = file(pack)
+        guard Self.isRegularFile(url),
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
         return Self.hash(data) == pack.modelHash
+    }
+
+    private nonisolated static func isRegularFile(_ url: URL) -> Bool {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        return attributes?[.type] as? FileAttributeType == .typeRegular
     }
 
     func installed() -> Set<LanguagePack> { Set(LanguagePack.allCases.filter(verified)) }
 
     func download(_ pack: LanguagePack) async throws {
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.invalidateAndCancel() }
-        let (archive, response) = try await session.download(from: pack.url)
+        let archive = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).tzf.gz")
         defer { try? FileManager.default.removeItem(at: archive) }
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.download }
+        try await ModelDownload.fetch(pack.url, to: archive, size: Int64(pack.downloadSize))
         try install(pack, archive: archive)
     }
 
     func install(_ pack: LanguagePack, archive: URL) throws {
         try Task.checkCancellation()
+        guard Self.isRegularFile(archive) else { throw Failure.integrity }
         let data = try Data(contentsOf: archive, options: .mappedIfSafe)
         guard data.count == pack.downloadSize, Self.hash(data) == pack.archiveHash,
               let gzip = gzopen(archive.path, "rb") else { throw Failure.integrity }
@@ -129,7 +135,11 @@ actor LanguagePacks {
     }
 
     func remove(_ pack: LanguagePack) throws {
-        try FileManager.default.removeItem(at: file(pack))
+        try Task.checkCancellation()
+        let url = file(pack)
+        // removeItem recursively deletes directories. Only an installed file is ours.
+        guard Self.isRegularFile(url) else { throw Failure.integrity }
+        try FileManager.default.removeItem(at: url)
     }
 
     private nonisolated static func hash(_ data: Data) -> String {

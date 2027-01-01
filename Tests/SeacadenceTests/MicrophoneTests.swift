@@ -1,5 +1,6 @@
 import AVFAudio
 import Dispatch
+import Foundation
 import Testing
 import os
 @testable import Seacadence
@@ -42,6 +43,29 @@ struct MicrophoneTests {
         #expect(samples[800] > 0.1)
         #expect(abs(samples[2_400]) < 0.001)
         #expect(samples[samples.count - 8] < -0.1)
+    }
+
+    @Test(arguments: [96_000, 176_400, 192_000])
+    func highRateInputPreservesSpeechBandLevel(rate: Int) throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1))
+        let capture = Capture()
+        let stream = try capture.stream(format: format)
+        let frames = AVAudioFrameCount(rate / 50)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        let channel = try #require(buffer.floatChannelData?[0])
+        // Forty complete cycles per 20 ms block, with no gaps at the boundaries.
+        for i in 0..<Int(frames) {
+            channel[i] = Float(0.7 * sin(2 * Double.pi * 2_000 * Double(i) / Double(rate)))
+        }
+        for _ in 0..<10 { stream.receive(frames: frames, data: buffer.audioBufferList) }
+        stream.close(flush: true)
+        let samples = capture.samples
+        #expect(capture.errors == 0)
+        try #require(abs(samples.count - 3_200) <= 1)
+        let body = samples.dropFirst(64).dropLast(64)
+        let power = body.reduce(0.0) { $0 + Double($1 * $1) } / Double(body.count)
+        #expect(abs(sqrt(2 * power) - 0.7) < 0.02)
     }
 
     @Test func monoPreservesOrderAndClampsInvalidSamples() throws {

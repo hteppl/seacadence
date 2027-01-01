@@ -131,20 +131,21 @@ struct SmartEditor: TextEditing {
     }
 
     func edit(_ request: EditRequest) async throws -> String {
+        try Task.checkCancellation()
         guard FileManager.default.isExecutableFile(atPath: helper.path),
               FileManager.default.isReadableFile(atPath: weights.path) else { throw EditorError.unavailable }
         let prompt = Data(request.prompt.utf8)
         guard prompt.count <= 32_000 else { throw EditorError.limit }
         let job = EditorProcess()
-        let response = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (reply: CheckedContinuation<String, Error>) in
+        let response = await withTaskCancellationHandler {
+            await withCheckedContinuation { (reply: CheckedContinuation<Result<String, Error>, Never>) in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    reply.resume(with: Result { try job.run(helper: helper, weights: weights, prompt: prompt) })
+                    reply.resume(returning: Result { try job.run(helper: helper, weights: weights, prompt: prompt) })
                 }
             }
         } onCancel: { job.cancel() }
         try Task.checkCancellation()
-        return try request.validated(response)
+        return try request.validated(response.get())
     }
 }
 
@@ -156,8 +157,16 @@ private final class EditorProcess: Sendable {
 
     func cancel() {
         cancelled.withLock { flag in
+            guard !flag else { return }
             flag = true
-            if process.isRunning { process.terminate() }
+            guard process.isRunning else { return }
+            process.terminate()
+            // A helper ignoring SIGTERM would keep the pipe open indefinitely,
+            // even after the 75-second deadline. Only signal this request's child.
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(500)) { [process] in
+                let pid = process.processIdentifier
+                if pid > 0, process.isRunning { _ = kill(pid, SIGKILL) }
+            }
         }
     }
 
@@ -181,9 +190,14 @@ private final class EditorProcess: Sendable {
         do {
             try writer.write(contentsOf: prompt)
             try writer.close()
-            let data = try output.fileHandleForReading.readToEnd()
+            // Match the helper's byte limit even on malformed output.
+            var data = Data()
+            while let chunk = try output.fileHandleForReading.read(upToCount: 24_001), !chunk.isEmpty {
+                guard data.count + chunk.count <= 24_000 else { throw EditorError.limit }
+                data.append(chunk)
+            }
             process.waitUntilExit()
-            guard process.terminationStatus == 0, let data, let answer = String(data: data, encoding: .utf8)
+            guard process.terminationStatus == 0, let answer = String(data: data, encoding: .utf8)
             else { throw EditorError.failed }
             return answer
         } catch {

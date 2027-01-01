@@ -53,6 +53,36 @@ struct LanguagePacksTests {
         #expect(await store.installed().isEmpty)
     }
 
+    @Test func removalRefusesDirectoriesAndSymbolicLinks() async throws {
+        let directory = temporaryDirectory
+        let store = LanguagePacks(directory: directory)
+        let folder = store.file(.frDe)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let otherFile = folder.appending(path: "preserve")
+        try Data("untouched".utf8).write(to: otherFile)
+        let link = store.file(.plCsSk)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: otherFile)
+        for pack in [LanguagePack.frDe, .plCsSk] {
+            #expect(!store.verified(pack))
+            await #expect(throws: LanguagePacks.Failure.integrity) { try await store.remove(pack) }
+        }
+        #expect(try Data(contentsOf: otherFile) == Data("untouched".utf8))
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == otherFile.path)
+    }
+
+    @Test func removalOnlyDeletesTheSelectedModel() async throws {
+        let directory = temporaryDirectory
+        let store = LanguagePacks(directory: directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data("one".utf8).write(to: store.file(.frDe))
+        try Data("two".utf8).write(to: store.file(.esItPt))
+        try await store.remove(.frDe)
+        #expect(!FileManager.default.fileExists(atPath: store.file(.frDe).path))
+        #expect(try Data(contentsOf: store.file(.esItPt)) == Data("two".utf8))
+    }
+
     @Test func noImplicitDownloadAndNoInactiveCandidates() throws {
         let directory = temporaryDirectory
         let models = try SpeechModels(packs: LanguagePacks(directory: directory))

@@ -17,11 +17,16 @@ private final class ModelProtocol: URLProtocol, @unchecked Sendable {
         let scenario = url.lastPathComponent
         let status = scenario == "forbidden" ? 403 : 200
         let bytes = scenario == "truncated" ? Self.chunk.count : Self.file.count
+        let headers = scenario == "oversized" ? [:] : ["Content-Length": String(bytes)]
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Length": String(bytes)])!
+                                       headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Self.chunk)
         if scenario == "stall" { return }
+        if scenario == "oversized" {
+            client?.urlProtocol(self, didLoad: Self.file)
+            return // Require cancellation before the server closes the stream.
+        }
         if scenario != "truncated" {
             let second = scenario == "corrupt" ? Data(count: Self.chunk.count) : Self.chunk
             client?.urlProtocol(self, didLoad: second)
@@ -103,6 +108,20 @@ struct SmartModelTests {
         #expect(model.isInstalled)
         #expect(model.error == nil)
         #expect(try Data(contentsOf: file) == ModelProtocol.file)
+    }
+
+    @Test func oversizedResponseIsStoppedEvenWithoutContentLength() async throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ModelProtocol.self]
+        configuration.timeoutIntervalForResource = 5
+        let source = try #require(URL(string: "https://example.invalid/oversized"))
+        await #expect(throws: ModelDownload.Failure.integrity) {
+            try await ModelDownload.fetch(source, to: file, size: Int64(ModelProtocol.file.count),
+                                          configuration: configuration)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
     }
 
     @Test func cancellationAfterProgressLeavesNoInstalledFile() async throws {
