@@ -18,7 +18,8 @@ jobs:
       - run: scripts/bootstrap.sh
         env:
           RUSTUP_TOOLCHAIN: 1.94.0
-      - run: packaging/test.sh
+      # Keep other tests from delaying clipboard reads and live edits past their deadlines.
+      - run: packaging/test.sh --no-parallel
       - run: packaging/build.sh
         env:
           RUSTUP_TOOLCHAIN: 1.94.0
